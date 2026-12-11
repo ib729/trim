@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-import io
 from dataclasses import dataclass
 from pathlib import Path
 
-from pypdf import PdfReader
-
-from . import images
-from .processing import page_sizes
+from . import images, processing
 
 #: Resolution assumed for images that carry no usable physical resolution.
 FALLBACK_DPI = 96.0
@@ -60,12 +56,12 @@ def _load_pdf(path: Path) -> Document:
     if not data.startswith(b"%PDF"):
         raise DocumentError("The file is not a valid PDF.")
     try:
-        reader = PdfReader(io.BytesIO(data))
+        reader = processing.open_reader(data)
         if reader.is_encrypted and not reader.decrypt(""):
             raise DocumentError("The PDF is password protected.")
         if not reader.pages:
             raise DocumentError("The PDF has no pages.")
-        sizes = tuple(page_sizes(data))
+        sizes = processing.sizes_from(reader)
     except DocumentError:
         raise
     except Exception as error:

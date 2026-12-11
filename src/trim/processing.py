@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Sequence
+from functools import lru_cache
 
 from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, DecodedStreamObject, NameObject
@@ -89,9 +90,18 @@ def visible_rect(page: PageObject) -> Rect:
     return media
 
 
-def page_sizes(data: bytes) -> list[tuple[float, float]]:
-    """Visible size in points of every page, rotation and box origins applied."""
-    reader = PdfReader(io.BytesIO(data))
+@lru_cache(maxsize=1)
+def open_reader(data: bytes) -> PdfReader:
+    """Parse `data`, reusing the result: pypdf walks the whole page tree eagerly.
+
+    Opening a document, composing a preview page and refitting after a settings
+    change all need the same traversal, so doing it once matters on long files.
+    """
+    return PdfReader(io.BytesIO(data))
+
+
+def sizes_from(reader: PdfReader) -> tuple[tuple[float, float], ...]:
+    """Visible size in points of every page of an already parsed reader."""
     sizes = []
     for page in reader.pages:
         rect = visible_rect(page)
@@ -99,7 +109,12 @@ def page_sizes(data: bytes) -> list[tuple[float, float]]:
             sizes.append((rect.height, rect.width))
         else:
             sizes.append((rect.width, rect.height))
-    return sizes
+    return tuple(sizes)
+
+
+def page_sizes(data: bytes) -> list[tuple[float, float]]:
+    """Visible size in points of every page, rotation and box origins applied."""
+    return list(sizes_from(open_reader(data)))
 
 
 def _number(value: float) -> str:
@@ -127,7 +142,7 @@ def _clip_to(page: PageObject, rect: Rect) -> None:
 
 def compose_pdf(data: bytes, indexes: Sequence[int], options: LayoutOptions) -> bytes:
     """Build the output PDF for `indexes` with the same geometry as the preview."""
-    reader = PdfReader(io.BytesIO(data))
+    reader = open_reader(data)
     writer = PdfWriter()
     for index in indexes:
         # pypdf only transforms pages that belong to a writer, so stage the page.
