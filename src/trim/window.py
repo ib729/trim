@@ -113,6 +113,7 @@ class TrimWindow(Adw.ApplicationWindow):
         self._margins: tuple[float, float, float, float] | None = None
         self._pdf: bytes | None = None
         self._generation = 0
+        self._load_generation = 0
         self._refresh_id = 0
         self._syncing = False
         self._notes: list[str] = []
@@ -643,14 +644,27 @@ class TrimWindow(Adw.ApplicationWindow):
     # -- document --------------------------------------------------------
 
     def load_path(self, path: str) -> None:
-        """Open `path`, keeping the previous document when it cannot be read."""
+        """Open `path` off the main loop, keeping the previous document on failure.
+
+        Parsing a long PDF takes a few hundred milliseconds, which is enough to
+        stall the window, so it runs on the worker and lands back as an idle.
+        """
+        self._load_generation += 1
+        generation = self._load_generation
+        target = Path(path)
+        future = self._executor.submit(document.load, target)
+        future.add_done_callback(
+            lambda done: GLib.idle_add(self._loaded, generation, target, done)
+        )
+
+    def _loaded(self, generation: int, path: Path, future) -> bool:
+        if generation != self._load_generation:
+            return False  # a newer file was opened meanwhile
         try:
-            loaded = document.load(path)
-        except document.DocumentError as error:
-            self._show_error(
-                _("Could not open “{name}”").format(name=Path(path).name), str(error)
-            )
-            return
+            loaded = future.result()
+        except Exception as error:  # an unreadable file must not kill the window
+            self._show_error(_("Could not open “{name}”").format(name=path.name), str(error))
+            return False
         self._document = loaded
         self._page = 0
         self._notes = []
@@ -667,6 +681,7 @@ class TrimWindow(Adw.ApplicationWindow):
         self._sync_rows()
         self._refresh_now()
         self.preview.fit()
+        return False
 
     def finish_startup(self) -> None:
         """Called once the window is shown without a document."""
