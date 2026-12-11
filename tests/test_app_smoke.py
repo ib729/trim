@@ -234,3 +234,25 @@ def test_the_app_icon_is_a_placeholder() -> None:
         root = ElementTree.parse(path).getroot()
         assert root.get("viewBox") is not None
         assert not root.findall(".//{http://www.w3.org/2000/svg}text")
+
+
+def test_reset_restores_document_defaults_and_spares_session_state(window) -> None:
+    settings = window._settings
+    settings.set_string("paper-preset", "tabloid")
+    settings.set_double("mark-length", 12.0)
+    settings.set_string("mark-color", "#ff0000")
+    settings.set_string("scale-mode", "custom")
+    settings.set_double("scale-percent", 250.0)
+    settings.set_boolean("sidebar-visible", False)
+    settings.set_string("export-directory", "/tmp")
+
+    window._reset_to_defaults()
+
+    assert settings.get_string("paper-preset") == "a4"
+    assert settings.get_double("mark-length") == 5.0
+    assert settings.get_string("mark-color") == "#000000"
+    assert settings.get_string("scale-mode") == "actual"
+    assert settings.get_double("scale-percent") == 100.0
+    # Window and session state is not document settings.
+    assert settings.get_boolean("sidebar-visible") is False
+    assert settings.get_string("export-directory") == "/tmp"

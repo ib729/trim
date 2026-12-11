@@ -51,6 +51,32 @@ RANGE_LABELS = {
 #: Debounce before recomposing the preview, in milliseconds.
 REFRESH_DELAY = 120
 
+#: Document settings restored by "Reset to Defaults". Window and session state
+#: (window size, sidebar, export directory) is deliberately left alone.
+RESET_KEYS = (
+    "paper-preset",
+    "custom-paper-width",
+    "custom-paper-height",
+    "paper-landscape",
+    "unit",
+    "scale-mode",
+    "scale-percent",
+    "finish-width",
+    "finish-height",
+    "offset-x",
+    "offset-y",
+    "bleed",
+    "marks-enabled",
+    "mark-length",
+    "mark-offset",
+    "mark-thickness",
+    "mark-color",
+    "marks-dashed",
+    "marks-full-length",
+    "page-range",
+    "page-range-spec",
+)
+
 
 def parse_pages(spec: str, count: int) -> list[int]:
     """Turn a range like "1-3,7" into zero-based page indexes."""
@@ -170,7 +196,10 @@ class TrimWindow(Adw.ApplicationWindow):
         menu = Gio.Menu()
         menu.append(_("Export as PDF"), "win.export")
         menu.append(_("Toggle Sidebar"), "win.toggle-sidebar")
-        menu.append(_("About Trim"), "app.about")
+        section = Gio.Menu()
+        section.append(_("Reset to Defaults"), "win.reset")
+        section.append(_("About Trim"), "app.about")
+        menu.append_section(None, section)
         menu_button = Gtk.MenuButton(
             icon_name="open-menu-symbolic", menu_model=menu, tooltip_text=_("Main Menu")
         )
@@ -417,6 +446,7 @@ class TrimWindow(Adw.ApplicationWindow):
                 "sidebar-visible", not self._settings.get_boolean("sidebar-visible")
             ),
         )
+        add("reset", lambda *_: self._reset_to_defaults())
         self.insert_action_group("win", group)
         self._export_action.set_enabled(False)
         self._print_action.set_enabled(False)
@@ -519,6 +549,15 @@ class TrimWindow(Adw.ApplicationWindow):
     def _on_settings_changed(self, _settings: Gio.Settings, _key: str) -> None:
         self._sync_rows()
         self._schedule_refresh()
+
+    def _reset_to_defaults(self) -> None:
+        self._settings.delay()
+        for key in RESET_KEYS:
+            self._settings.reset(key)
+        self._settings.apply()
+        self._sync_rows()
+        self._refresh_now()
+        self._toast(_("Settings reset to defaults"))
 
     # -- synchronisation -------------------------------------------------
 
