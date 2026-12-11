@@ -6,3 +6,4 @@ _build/
 dist/
 *.egg-info/
 .pytest_cache/
+.flatpak-builder/
