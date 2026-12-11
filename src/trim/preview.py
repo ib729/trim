@@ -28,14 +28,20 @@ MIN_ZOOM = 0.05
 MAX_ZOOM = 8.0
 ZOOM_STEP = 1.25
 
+#: Pixels per point the page image is rendered at, at most. Above this the
+#: surface costs more memory and time than it can show on screen.
+MAX_RENDER_SCALE = 2.5
+#: Quiet period before re-rendering, so a burst of setting changes renders once.
+RENDER_DELAY = 60
+
 TRIM_COLOR = (0.21, 0.52, 0.89, 0.95)
 BLEED_COLOR = (0.88, 0.11, 0.14, 0.85)
 PRINTABLE_COLOR = (0.55, 0.55, 0.55, 0.85)
 PAPER_EDGE = (0.5, 0.5, 0.5, 0.35)
 
 
-def render_page(pdf: bytes, zoom: float, device_scale: float, index: int = 0) -> cairo.ImageSurface:
-    """Render one page of `pdf` at `zoom` pixels per point."""
+def render_page(pdf: bytes, scale: float, index: int = 0) -> cairo.ImageSurface:
+    """Render one page of `pdf` at `scale` pixels per point."""
     handle, path = tempfile.mkstemp(suffix=".pdf", prefix="trim-preview-")
     try:
         with os.fdopen(handle, "wb") as file:
@@ -43,7 +49,6 @@ def render_page(pdf: bytes, zoom: float, device_scale: float, index: int = 0) ->
         document = Poppler.Document.new_from_file(f"file://{path}", None)
         page = document.get_page(index)
         width, height = page.get_size()
-        scale = zoom * device_scale
         surface = cairo.ImageSurface(
             cairo.FORMAT_ARGB32,
             max(1, math.ceil(width * scale)),
@@ -54,7 +59,6 @@ def render_page(pdf: bytes, zoom: float, device_scale: float, index: int = 0) ->
         context.paint()
         context.scale(scale, scale)
         page.render(context)
-        surface.set_device_scale(device_scale, device_scale)
         return surface
     finally:
         os.unlink(path)
@@ -75,8 +79,11 @@ class Preview(Gtk.ScrolledWindow):
         self._printable: Rect | None = None
         self._pdf: bytes | None = None
         self._surface: cairo.ImageSurface | None = None
+        self._surface_pdf: bytes | None = None
+        self._surface_scale = 0.0
         self._zoom = 1.0
         self._token = 0
+        self._render_id = 0
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="trim-preview")
 
     @property
@@ -93,10 +100,10 @@ class Preview(Gtk.ScrolledWindow):
         self._area.queue_draw()
 
     def set_pdf(self, pdf: bytes | None) -> None:
+        """Show a new composed sheet, keeping the previous frame until it lands."""
         self._pdf = pdf
-        self._surface = None
         self._area.queue_draw()
-        self._render()
+        self._schedule_render()
 
     def set_zoom(self, zoom: float) -> None:
         zoom = min(max(zoom, MIN_ZOOM), MAX_ZOOM)
@@ -104,7 +111,8 @@ class Preview(Gtk.ScrolledWindow):
             return
         self._zoom = zoom
         self._resize()
-        self._render()
+        self._area.queue_draw()
+        self._schedule_render()
 
     def zoom_in(self) -> None:
         self.set_zoom(self._zoom * ZOOM_STEP)
@@ -127,6 +135,14 @@ class Preview(Gtk.ScrolledWindow):
             )
         )
 
+    def shutdown(self) -> None:
+        """Stop pending renders before the window goes away."""
+        if self._render_id:
+            GLib.source_remove(self._render_id)
+            self._render_id = 0
+        self._token += 1
+        self._executor.shutdown(wait=False)
+
     def _resize(self) -> None:
         layout = self._layout
         if layout is None:
@@ -137,27 +153,42 @@ class Preview(Gtk.ScrolledWindow):
             max(1, round(layout.paper.height * self._zoom) + 2 * PAGE_MARGIN),
         )
 
-    def _render(self) -> None:
+    def _schedule_render(self) -> None:
+        if self._render_id:
+            GLib.source_remove(self._render_id)
+        self._render_id = GLib.timeout_add(RENDER_DELAY, self._render_now)
+
+    def _render_now(self) -> bool:
+        self._render_id = 0
         if self._pdf is None or self._layout is None:
-            return
+            return False
+        scale = min(self._zoom * max(self._area.get_scale_factor(), 1), MAX_RENDER_SCALE)
+        if (
+            self._surface is not None
+            and self._surface_pdf is self._pdf
+            and abs(scale - self._surface_scale) < 0.01
+        ):
+            return False
+
         self._token += 1
         token = self._token
         pdf = self._pdf
-        zoom = self._zoom
-        device_scale = self._area.get_scale_factor()
 
         def work() -> None:
             try:
-                surface = render_page(pdf, zoom, device_scale)
+                surface = render_page(pdf, scale)
             except Exception:  # a broken render must not kill the preview
                 return
-            GLib.idle_add(self._deliver, token, surface)
+            GLib.idle_add(self._deliver, token, surface, scale)
 
         self._executor.submit(work)
+        return False
 
-    def _deliver(self, token: int, surface: cairo.ImageSurface) -> bool:
+    def _deliver(self, token: int, surface: cairo.ImageSurface, scale: float) -> bool:
         if token == self._token:
             self._surface = surface
+            self._surface_pdf = self._pdf
+            self._surface_scale = scale
             self._area.queue_draw()
         return GLib.SOURCE_REMOVE
 
@@ -175,9 +206,20 @@ class Preview(Gtk.ScrolledWindow):
         context.rectangle(left, top, paper_width, paper_height)
         context.fill()
 
+        # The cached frame is drawn to fill the sheet exactly, so a zoom change
+        # shows an already correct layout and only sharpens when the render lands.
         if self._surface is not None:
-            context.set_source_surface(self._surface, left, top)
+            pattern = cairo.SurfacePattern(self._surface)
+            pattern.set_filter(cairo.FILTER_BILINEAR)
+            context.save()
+            context.translate(left, top)
+            context.scale(
+                paper_width / self._surface.get_width(),
+                paper_height / self._surface.get_height(),
+            )
+            context.set_source(pattern)
             context.paint()
+            context.restore()
 
         context.set_line_width(1.0)
         context.set_source_rgba(*PAPER_EDGE)

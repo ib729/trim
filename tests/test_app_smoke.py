@@ -113,7 +113,7 @@ def test_preview_draws_the_composed_sheet(window, a4_pdf: Path) -> None:
 
     window.load_path(str(a4_pdf))
     assert pump(lambda: window._pdf is not None)
-    surface = render_page(window._pdf, 1.0, 1.0)
+    surface = render_page(window._pdf, 1.0)
     assert surface.get_width() == pytest.approx(792, abs=1)
     assert surface.get_height() == pytest.approx(1224, abs=1)
 
@@ -210,3 +210,27 @@ def window_layout(options):
     from trim.geometry import compute_layout, mm
 
     return compute_layout(mm(210), mm(297), options)
+
+
+def test_header_packs_the_menu_after_the_sidebar_toggle(window) -> None:
+    window.set_default_size(1180, 780)
+    window.present()
+    pump(lambda: False, timeout=0.3)
+    sidebar_ok, sidebar = window._sidebar_button.compute_bounds(window)
+    menu_ok, menu = window._menu_button.compute_bounds(window)
+    assert sidebar_ok and menu_ok
+    assert menu.get_x() > sidebar.get_x(), "the main menu must sit right of the sidebar toggle"
+
+
+def test_the_app_icon_is_a_placeholder() -> None:
+    import xml.etree.ElementTree as ElementTree
+    from pathlib import Path
+
+    icons = Path(__file__).resolve().parents[1] / "data" / "icons" / "hicolor"
+    for path in (
+        icons / "scalable" / "apps" / "com.ivanbelousov.trim.svg",
+        icons / "symbolic" / "apps" / "com.ivanbelousov.trim-symbolic.svg",
+    ):
+        root = ElementTree.parse(path).getroot()
+        assert root.get("viewBox") is not None
+        assert not root.findall(".//{http://www.w3.org/2000/svg}text")

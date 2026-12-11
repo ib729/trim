@@ -165,23 +165,29 @@ class TrimWindow(Adw.ApplicationWindow):
         self._settings.bind(
             "sidebar-visible", sidebar_button, "active", Gio.SettingsBindFlags.DEFAULT
         )
-        header.pack_end(sidebar_button)
+        self._sidebar_button = sidebar_button
 
         menu = Gio.Menu()
         menu.append(_("Export as PDF"), "win.export")
         menu.append(_("Toggle Sidebar"), "win.toggle-sidebar")
         menu.append(_("About Trim"), "app.about")
-        header.pack_end(
-            Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text=_("Main Menu"))
+        menu_button = Gtk.MenuButton(
+            icon_name="open-menu-symbolic", menu_model=menu, tooltip_text=_("Main Menu")
         )
+        self._menu_button = menu_button
 
         self._print_button = Gtk.Button(icon_name="document-print-symbolic", tooltip_text=_("Print"))
         self._print_button.set_action_name("win.print")
         self._print_button.add_css_class("suggested-action")
-        header.pack_end(self._print_button)
 
         self._export_button = Gtk.Button(icon_name="document-save-as-symbolic", tooltip_text=_("Export as PDF"))
         self._export_button.set_action_name("win.export")
+
+        # pack_end inserts each widget left of the previous one, so the visual
+        # order right to left is menu, sidebar toggle, print, export.
+        header.pack_end(menu_button)
+        header.pack_end(sidebar_button)
+        header.pack_end(self._print_button)
         header.pack_end(self._export_button)
         return header
 
@@ -941,5 +947,6 @@ class TrimWindow(Adw.ApplicationWindow):
         if not self.is_maximized():
             self._settings.set_int("window-width", self.get_width())
             self._settings.set_int("window-height", self.get_height())
+        self.preview.shutdown()
         self._executor.shutdown(wait=False)
         return False
