@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="com.ivanbelousov.trim" path="/com/ivanbelousov/trim/">
+    <key name="paper-preset" type="s">
+      <default>'a4'</default>
+      <summary>Paper preset</summary>
+      <description>Stock paper size used for the sheet. The value custom takes the sheet size from custom-paper-width and custom-paper-height.</description>
+    </key>
+    <key name="custom-paper-width" type="d">
+      <default>210.0</default>
+      <summary>Custom paper width</summary>
+      <description>Width of the custom paper size in millimetres, portrait orientation.</description>
+    </key>
+    <key name="custom-paper-height" type="d">
+      <default>297.0</default>
+      <summary>Custom paper height</summary>
+      <description>Height of the custom paper size in millimetres, portrait orientation.</description>
+    </key>
+    <key name="paper-landscape" type="b">
+      <default>false</default>
+      <summary>Landscape orientation</summary>
+      <description>Whether the sheet is used in landscape orientation.</description>
+    </key>
+    <key name="unit" type="s">
+      <default>'mm'</default>
+      <choices>
+        <choice value="mm"/>
+        <choice value="cm"/>
+        <choice value="in"/>
+        <choice value="pt"/>
+      </choices>
+      <summary>Display unit</summary>
+      <description>Unit used for dimensions shown to the user. Values are stored in millimetres and converted for display.</description>
+    </key>
+    <key name="scale-mode" type="s">
+      <default>'actual'</default>
+      <choices>
+        <choice value="actual"/>
+        <choice value="fit"/>
+        <choice value="custom"/>
+      </choices>
+      <summary>Scale mode</summary>
+      <description>How the document is scaled. The value actual keeps the original size, fit sizes the document to the finish area, and custom uses scale-percent.</description>
+    </key>
+    <key name="scale-percent" type="d">
+      <default>100.0</default>
+      <range min="1.0" max="1000.0"/>
+      <summary>Scale percentage</summary>
+      <description>Document scale in percent, used when scale-mode is custom.</description>
+    </key>
+    <key name="finish-width" type="d">
+      <default>0.0</default>
+      <summary>Finish width</summary>
+      <description>Width of the trimmed result in millimetres. A value of 0 means the finish area matches the document size.</description>
+    </key>
+    <key name="finish-height" type="d">
+      <default>0.0</default>
+      <summary>Finish height</summary>
+      <description>Height of the trimmed result in millimetres. A value of 0 means the finish area matches the document size.</description>
+    </key>
+    <key name="offset-x" type="d">
+      <default>0.0</default>
+      <summary>Horizontal offset</summary>
+      <description>Horizontal position of the document on the sheet in millimetres, measured from the left sheet edge.</description>
+    </key>
+    <key name="offset-y" type="d">
+      <default>0.0</default>
+      <summary>Vertical offset</summary>
+      <description>Vertical position of the document on the sheet in millimetres, measured from the top sheet edge.</description>
+    </key>
+    <key name="bleed" type="d">
+      <default>0.0</default>
+      <range min="0.0" max="100.0"/>
+      <summary>Bleed</summary>
+      <description>Extra area in millimetres kept beyond the finish area so trimming leaves no unprinted edge.</description>
+    </key>
+    <key name="marks-enabled" type="b">
+      <default>true</default>
+      <summary>Show crop marks</summary>
+      <description>Whether crop marks are drawn around the finish area.</description>
+    </key>
+    <key name="mark-length" type="d">
+      <default>5.0</default>
+      <range min="0.0" max="100.0"/>
+      <summary>Crop mark length</summary>
+      <description>Length of each crop mark in points.</description>
+    </key>
+    <key name="mark-offset" type="d">
+      <default>2.0</default>
+      <range min="0.0" max="100.0"/>
+      <summary>Crop mark offset</summary>
+      <description>Distance between the finish area and the start of each crop mark in points.</description>
+    </key>
+    <key name="mark-thickness" type="d">
+      <default>0.25</default>
+      <range min="0.05" max="5.0"/>
+      <summary>Crop mark thickness</summary>
+      <description>Stroke width of the crop marks in points.</description>
+    </key>
+    <key name="mark-color" type="s">
+      <default>'#000000'</default>
+      <summary>Crop mark colour</summary>
+      <description>Colour of the crop marks as #rrggbb.</description>
+    </key>
+    <key name="marks-dashed" type="b">
+      <default>false</default>
+      <summary>Dashed crop marks</summary>
+      <description>Whether crop marks are drawn with a dashed stroke instead of a solid one.</description>
+    </key>
+    <key name="marks-full-length" type="b">
+      <default>false</default>
+      <summary>Full length crop marks</summary>
+      <description>Whether crop marks run across the whole sheet instead of stopping at mark-length.</description>
+    </key>
+    <key name="export-directory" type="s">
+      <default>''</default>
+      <summary>Export directory</summary>
+      <description>Directory used for the last PDF export. An empty value asks the user for a location.</description>
+    </key>
+    <key name="page-range" type="s">
+      <default>'all'</default>
+      <choices>
+        <choice value="all"/>
+        <choice value="current"/>
+        <choice value="range"/>
+      </choices>
+      <summary>Page range mode</summary>
+      <description>Pages placed on the sheet. The value all uses every page, current uses the visible page, and range uses page-range-spec.</description>
+    </key>
+    <key name="page-range-spec" type="s">
+      <default>''</default>
+      <summary>Page range</summary>
+      <description>Pages placed on the sheet when page-range is range, written as page numbers and ranges such as 1-3,7.</description>
+    </key>
+    <key name="window-width" type="i">
+      <default>1100</default>
+      <summary>Window width</summary>
+      <description>Width of the main window in pixels.</description>
+    </key>
+    <key name="window-height" type="i">
+      <default>780</default>
+      <summary>Window height</summary>
+      <description>Height of the main window in pixels.</description>
+    </key>
+    <key name="sidebar-visible" type="b">
+      <default>true</default>
+      <summary>Show sidebar</summary>
+      <description>Whether the settings sidebar is visible in the main window.</description>
+    </key>
+  </schema>
+</schemalist>
