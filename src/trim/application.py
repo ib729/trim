@@ -49,7 +49,6 @@ class TrimApplication(Adw.Application):
             developer_name="Ivan Belousov",
             developers=["Ivan Belousov"],
             version=VERSION,
-            issue_url="https://github.com/ivanbelousov/trim/issues",
             license_type=Gtk.License.MIT_X11,
             comments="Place documents and images on a larger sheet and add precise crop marks.",
         )
