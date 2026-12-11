@@ -108,7 +108,7 @@ def test_unit_switch_in_the_sidebar_keeps_the_physical_size(window) -> None:
     assert settings.get_double("mark-length") == pytest.approx(25.4, abs=1e-9)
 
 
-def test_preview_renders_the_composed_sheet(window, a4_pdf: Path) -> None:
+def test_preview_draws_the_composed_sheet(window, a4_pdf: Path) -> None:
     from trim.preview import render_page
 
     window.load_path(str(a4_pdf))
@@ -116,3 +116,58 @@ def test_preview_renders_the_composed_sheet(window, a4_pdf: Path) -> None:
     surface = render_page(window._pdf, 1.0, 1.0)
     assert surface.get_width() == pytest.approx(792, abs=1)
     assert surface.get_height() == pytest.approx(1224, abs=1)
+
+
+def test_preview_guides_are_drawn(window, a4_pdf: Path) -> None:
+    import cairo
+
+    window.load_path(str(a4_pdf))
+    assert pump(lambda: window._pdf is not None)
+
+    width, height = 900, 1300
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+    context = cairo.Context(surface)
+    window.preview._draw(window.preview._area, context, width, height)
+    data = bytes(surface.get_data())
+    stride = surface.get_stride()
+
+    def pixel(x: int, y: int) -> tuple[int, int, int, int]:
+        offset = y * stride + x * 4
+        blue, green, red, alpha = data[offset : offset + 4]
+        return red, green, blue, alpha
+
+    zoom = window.preview.zoom
+    layout = window._layout
+    left = max(28, (width - layout.paper.width * zoom) / 2)
+    top = max(28, (height - layout.paper.height * zoom) / 2)
+
+    # The sheet itself is painted white.
+    assert pixel(int(left + 300), int(top + 300)) == (255, 255, 255, 255)
+    # The trim outline is the accent blue, so blue wins over red.
+    trim_x = int(left + layout.content.left * zoom)
+    trim_y = int(top + (layout.paper.height - layout.content.top) * zoom + 200)
+    red, green, blue, _alpha = pixel(trim_x, trim_y)
+    assert blue > red
+
+
+def test_a_too_small_sheet_shows_a_warning(window, a4_pdf: Path) -> None:
+    window._settings.set_string("paper-preset", "a5")
+    window.load_path(str(a4_pdf))
+    assert pump(lambda: window._pdf is not None)
+    assert window._banner.get_revealed()
+    assert any("larger than the paper" in issue for issue in window._issues)
+
+
+def test_window_paints_itself(window, a4_pdf: Path) -> None:
+    window._settings.set_string("paper-preset", "tabloid")
+    window.set_default_size(1180, 780)
+    window.present()
+    window.load_path(str(a4_pdf))
+    assert pump(lambda: window._pdf is not None)
+    pump(lambda: False, timeout=0.2)  # let the frame be drawn
+
+    paintable = Gtk.WidgetPaintable.new(window)
+    snapshot = Gtk.Snapshot()
+    paintable.snapshot(snapshot, 1180, 780)
+    node = snapshot.to_node()
+    assert node is not None, "the window produced an empty render node"

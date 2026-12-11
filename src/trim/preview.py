@@ -16,8 +16,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
 gi.require_version("Poppler", "0.18")
-from gi.repository import GLib, Gtk, Pango, Poppler
+from gi.repository import GLib, Gtk, Pango, PangoCairo, Poppler
 
 from .geometry import Layout, Rect
 
@@ -241,4 +242,4 @@ class Preview(Gtk.ScrolledWindow):
         pango_layout.set_font_description(description)
         context.set_source_rgba(*color)
         context.move_to(max(x, 2), max(y, 2))
-        context.show_layout(pango_layout)
+        PangoCairo.show_layout(context, pango_layout)
