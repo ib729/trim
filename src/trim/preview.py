@@ -65,6 +65,10 @@ def render_page(pdf: bytes, scale: float, index: int = 0) -> cairo.ImageSurface:
 class Preview(Gtk.ScrolledWindow):
     """Scrollable preview of the composed sheet."""
 
+    __gsignals__ = {
+        "offset-changed": (GObject.SignalFlags.RUN_FIRST, None, (float, float)),
+    }
+
     #: Pixels per point of paper. Bindable so every zoom source updates the label.
     zoom = GObject.Property(type=float, default=1.0, minimum=MIN_ZOOM, maximum=MAX_ZOOM)
 
@@ -81,8 +85,11 @@ class Preview(Gtk.ScrolledWindow):
         self._pdf: bytes | None = None
         self._surface: cairo.ImageSurface | None = None
         self._surface_pdf: bytes | None = None
+        self._surface_layout: Layout | None = None
         self._surface_scale = 0.0
         self._pinch_zoom = 0.0
+        self._drag_origin: tuple[float, float] | None = None
+        self._snap_guides: tuple[bool, bool] = (False, False)
         self._token = 0
         self._render_id = 0
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="trim-preview")
@@ -97,13 +104,23 @@ class Preview(Gtk.ScrolledWindow):
         self.add_controller(wheel)
 
         pinch = Gtk.GestureZoom()
+        pinch.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         pinch.connect("begin", self._on_pinch_begin)
         pinch.connect("scale-changed", self._on_pinch_scale)
         pinch.connect("end", self._on_pinch_end)
         self.add_controller(pinch)
 
+        drag = Gtk.GestureDrag()
+        drag.set_button(Gdk.BUTTON_PRIMARY)
+        drag.connect("drag-begin", self._on_drag_begin)
+        drag.connect("drag-update", self._on_drag_update)
+        drag.connect("drag-end", self._on_drag_end)
+        self._area.add_controller(drag)
+
     def set_layout(self, layout: Layout | None) -> None:
         self._layout = layout
+        if self._drag_origin is None:
+            self._area.set_cursor_from_name("grab" if layout is not None else None)
         self._resize()
         self._area.queue_draw()
 
@@ -111,7 +128,7 @@ class Preview(Gtk.ScrolledWindow):
         self._printable = printable
         self._area.queue_draw()
 
-    def set_pdf(self, pdf: bytes | None) -> None:
+    def set_pdf(self, pdf: bytes | None, layout: Layout | None = None) -> None:
         """Show a new composed sheet, keeping the previous frame until it lands."""
         if self._render_id:
             GLib.source_remove(self._render_id)
@@ -121,9 +138,11 @@ class Preview(Gtk.ScrolledWindow):
             self._token += 1
             self._surface = None
             self._surface_pdf = None
+            self._surface_layout = None
             self._surface_scale = 0.0
             self._area.queue_draw()
             return
+        self._pdf_layout = layout or self._layout
         self._area.queue_draw()
         self._render_now()
 
@@ -145,6 +164,8 @@ class Preview(Gtk.ScrolledWindow):
             self._schedule_render()
 
     def _on_scroll(self, controller: Gtk.EventControllerScroll, _dx: float, dy: float) -> bool:
+        if controller.get_unit() == Gdk.ScrollUnit.SURFACE:
+            dy /= 40.0
         return self.scroll_zoom(controller.get_current_event_state(), dy)
 
     def scroll_zoom(self, state: Gdk.ModifierType, dy: float) -> bool:
@@ -154,15 +175,51 @@ class Preview(Gtk.ScrolledWindow):
         self.set_zoom(self.zoom * wheel_zoom_factor(dy))
         return True
 
-    def _on_pinch_begin(self, _gesture: Gtk.GestureZoom, *_args: object) -> None:
+    def _on_pinch_begin(self, gesture: Gtk.GestureZoom | None, *_args: object) -> None:
+        if gesture is not None:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         self._pinch_zoom = self.zoom
 
     def _on_pinch_scale(self, gesture: Gtk.GestureZoom, *_args: object) -> None:
         if self._pinch_zoom > 0:
-            self.set_zoom(self._pinch_zoom * gesture.get_scale())
+            self.set_zoom(self._pinch_zoom * gesture.get_scale_delta())
 
     def _on_pinch_end(self, _gesture: Gtk.GestureZoom, *_args: object) -> None:
         self._pinch_zoom = 0.0
+
+    def _on_drag_begin(self, gesture: Gtk.GestureDrag | None, _x: float, _y: float) -> None:
+        layout = self._layout
+        if layout is None:
+            if gesture is not None:
+                gesture.set_state(Gtk.EventSequenceState.DENIED)
+            return
+        ox = layout.content.x - (layout.paper.width - layout.content.width) / 2
+        oy = layout.content.y - (layout.paper.height - layout.content.height) / 2
+        self._drag_origin = (ox, oy)
+        self._snap_guides = (False, False)
+        self._area.set_cursor_from_name("grabbing")
+
+    def _on_drag_update(self, _gesture: Gtk.GestureDrag | None, dx: float, dy: float) -> None:
+        if self._drag_origin is None or self.zoom <= 0:
+            return
+        start_x, start_y = self._drag_origin
+        ox = start_x + dx / self.zoom
+        oy = start_y - dy / self.zoom
+        snap = min(8.0 / self.zoom, 12.0)
+        snap_x = abs(ox) <= snap
+        snap_y = abs(oy) <= snap
+        if snap_x:
+            ox = 0.0
+        if snap_y:
+            oy = 0.0
+        self._snap_guides = (snap_x, snap_y)
+        self.emit("offset-changed", ox, oy)
+
+    def _on_drag_end(self, _gesture: Gtk.GestureDrag | None, _dx: float, _dy: float) -> None:
+        self._drag_origin = None
+        self._snap_guides = (False, False)
+        self._area.set_cursor_from_name("grab" if self._layout is not None else None)
+        self._area.queue_draw()
 
     def zoom_in(self) -> None:
         self.set_zoom(self.zoom * ZOOM_STEP)
@@ -226,21 +283,29 @@ class Preview(Gtk.ScrolledWindow):
         self._token += 1
         token = self._token
         pdf = self._pdf
+        pdf_layout = getattr(self, "_pdf_layout", self._layout)
 
         def work() -> None:
             try:
                 surface = render_page(pdf, scale)
             except Exception:  # a broken render must not kill the preview
                 return
-            GLib.idle_add(self._deliver, token, surface, scale)
+            GLib.idle_add(self._deliver, token, surface, scale, pdf_layout)
 
         self._executor.submit(work)
         return False
 
-    def _deliver(self, token: int, surface: cairo.ImageSurface, scale: float) -> bool:
+    def _deliver(
+        self,
+        token: int,
+        surface: cairo.ImageSurface,
+        scale: float,
+        layout: Layout | None,
+    ) -> bool:
         if token == self._token:
             self._surface = surface
             self._surface_pdf = self._pdf
+            self._surface_layout = layout
             self._surface_scale = scale
             self._area.queue_draw()
         return GLib.SOURCE_REMOVE
@@ -264,8 +329,15 @@ class Preview(Gtk.ScrolledWindow):
         if self._surface is not None:
             pattern = cairo.SurfacePattern(self._surface)
             pattern.set_filter(cairo.FILTER_BILINEAR)
+            shift_x = shift_y = 0.0
+            sl = self._surface_layout
+            if sl is not None and sl.paper == layout.paper and abs(sl.scale - layout.scale) < 1e-6:
+                shift_x = (layout.content.x - sl.content.x) * zoom
+                shift_y = -(layout.content.y - sl.content.y) * zoom
             context.save()
-            context.translate(left, top)
+            context.rectangle(left, top, paper_width, paper_height)
+            context.clip()
+            context.translate(left + shift_x, top + shift_y)
             context.scale(
                 paper_width / self._surface.get_width(),
                 paper_height / self._surface.get_height(),
@@ -303,6 +375,22 @@ class Preview(Gtk.ScrolledWindow):
         context.set_dash(())
         context.rectangle(*to_device(layout.content))
         context.stroke()
+
+        if self._drag_origin is not None:
+            snap_x, snap_y = self._snap_guides
+            context.set_source_rgba(*TRIM_COLOR)
+            context.set_dash((4.0, 4.0))
+            if snap_x:
+                cx = left + paper_width / 2
+                context.move_to(cx, top)
+                context.line_to(cx, top + paper_height)
+                context.stroke()
+            if snap_y:
+                cy = top + paper_height / 2
+                context.move_to(left, cy)
+                context.line_to(left + paper_width, cy)
+                context.stroke()
+            context.set_dash(())
 
         unit = layout.unit
         self._label(

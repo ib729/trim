@@ -200,6 +200,7 @@ class TrimWindow(Adw.ApplicationWindow):
         menu.append(_("Toggle Sidebar"), "win.toggle-sidebar")
         section = Gio.Menu()
         section.append(_("Reset to Defaults"), "win.reset")
+        section.append(_("Keyboard Shortcuts"), "app.shortcuts")
         section.append(_("About Trim"), "app.about")
         menu.append_section(None, section)
         menu_button = Gtk.MenuButton(
@@ -232,6 +233,7 @@ class TrimWindow(Adw.ApplicationWindow):
         self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.preview = Preview()
         self.preview.connect("notify::zoom", lambda *_: self._update_zoom_label())
+        self.preview.connect("offset-changed", self._on_preview_offset_changed)
         self._stack.add_named(self._build_empty_state(), "empty")
         self._stack.add_named(self.preview, "preview")
         self._stack.set_visible_child_name("empty")
@@ -613,6 +615,9 @@ class TrimWindow(Adw.ApplicationWindow):
                     row.set_value(unit.from_points(stored * POINTS_PER_MM))
                     row.set_subtitle(unit.value)
                     row.set_digits(unit.digits)
+                    adjustment = row.get_adjustment()
+                    adjustment.set_step_increment(unit.step)
+                    adjustment.set_page_increment(unit.step * 10)
             self._scale_row.set_selected(
                 SCALE_ORDER.index(ScaleMode(settings.get_string("scale-mode")))
             )
@@ -744,13 +749,27 @@ class TrimWindow(Adw.ApplicationWindow):
             self._refresh_id = 0
         self._refresh()
 
-    def _refresh(self) -> bool:
-        self._refresh_id = 0
-        if self._document is None:
-            self._stack.set_visible_child_name("empty")
-            self._bottom_bar.set_visible(False)
-            return False
+    def _on_preview_offset_changed(self, _preview: Preview, offset_x: float, offset_y: float) -> None:
+        def write() -> None:
+            self._settings.delay()
+            self._settings.set_double("offset-x", offset_x / POINTS_PER_MM)
+            self._settings.set_double("offset-y", offset_y / POINTS_PER_MM)
+            self._settings.apply()
 
+        self._write_setting(write)
+        unit = preferences.unit(self._settings)
+        self._syncing = True
+        try:
+            self._offset_x_row.set_value(unit.from_points(offset_x))
+            self._offset_y_row.set_value(unit.from_points(offset_y))
+        finally:
+            self._syncing = False
+        self._update_layout()
+        self._schedule_refresh()
+
+    def _update_layout(self) -> tuple[LayoutOptions, Layout] | None:
+        if self._document is None:
+            return None
         width, height = self._source_size()
         options = preferences.layout_options(self._settings, width, height)
         printable = None
@@ -767,16 +786,29 @@ class TrimWindow(Adw.ApplicationWindow):
         self.preview.set_printable(printable)
         self._update_summary(layout)
         self._update_issues(layout)
+        return options, layout
+
+    def _refresh(self) -> bool:
+        self._refresh_id = 0
+        if self._document is None:
+            self._stack.set_visible_child_name("empty")
+            self._bottom_bar.set_visible(False)
+            return False
+
+        result = self._update_layout()
+        if result is None:
+            return False
+        options, layout = result
 
         self._generation += 1
         generation = self._generation
         page = self._page
         data = self._document.data
         future = self._executor.submit(processing.compose_pdf, data, [page], options)
-        future.add_done_callback(lambda done: GLib.idle_add(self._composed, generation, done))
+        future.add_done_callback(lambda done: GLib.idle_add(self._composed, generation, layout, done))
         return False
 
-    def _composed(self, generation: int, future) -> bool:
+    def _composed(self, generation: int, layout: Layout, future) -> bool:
         if generation != self._generation:
             return False
         try:
@@ -785,7 +817,7 @@ class TrimWindow(Adw.ApplicationWindow):
             self._show_error(_("Could not build the preview"), str(error))
             return False
         self._pdf = pdf
-        self.preview.set_pdf(pdf)
+        self.preview.set_pdf(pdf, layout)
         return False
 
     def _update_summary(self, layout: Layout) -> None:

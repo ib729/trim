@@ -29,35 +29,49 @@ _METRES_PER_INCH = 0.0254
 _CENTIMETRES_PER_INCH = 2.54
 
 
-def pixel_size(path: str | Path) -> tuple[int, int]:
-    """Image width and height in pixels, from the file header."""
-    info = GdkPixbuf.Pixbuf.get_file_info(str(path))
-    if info is None or info[1] <= 0:
-        raise ValueError(f"Unrecognised image: {path}")
-    return info[1], info[2]
+_ORIENTATION_SWAP = frozenset((5, 6, 7, 8))
 
 
-def dpi(path: str | Path) -> tuple[float, float] | None:
-    """Physical resolution in dots per inch, or None when the file does not say."""
+def _metadata(path: str | Path) -> tuple[tuple[float, float] | None, int]:
+    """Read (dpi, exif_orientation) from PNG, JPEG, or TIFF headers."""
     try:
         with open(path, "rb") as file:
             head = file.read(8)
             if head.startswith(_MAGIC_PNG):
-                return _png_dpi(file)
+                return _png_dpi(file), 1
             if head.startswith(_MAGIC_JPEG):
-                return _jpeg_dpi(file)
+                return _jpeg_meta(file)
             if head.startswith(_MAGIC_TIFF):
-                return _tiff_dpi(file)
+                return _tiff_meta(file)
     except (OSError, struct.error, ValueError):
         pass
-    return None  # WebP and unknown files record no physical resolution
+    return None, 1
+
+
+def pixel_size(path: str | Path) -> tuple[int, int]:
+    """Image width and height in pixels after EXIF orientation."""
+    info = GdkPixbuf.Pixbuf.get_file_info(str(path))
+    if info is None or info[1] <= 0:
+        raise ValueError(f"Unrecognised image: {path}")
+    width, height = info[1], info[2]
+    if _metadata(path)[1] in _ORIENTATION_SWAP:
+        return height, width
+    return width, height
+
+
+def dpi(path: str | Path) -> tuple[float, float] | None:
+    """Physical resolution in dots per inch, or None when the file does not say."""
+    resolution, orientation = _metadata(path)
+    if resolution is not None and orientation in _ORIENTATION_SWAP:
+        return resolution[1], resolution[0]
+    return resolution
 
 
 def _image_surface(path: str | Path, size: tuple[int, int] | None = None) -> tuple[cairo.ImageSurface, bytearray | None]:
     """Build a Cairo surface for `path`, avoiding PNG re-encoding when possible."""
     with open(path, "rb") as file:
         head = file.read(8)
-    if head.startswith(_MAGIC_JPEG):
+    if head.startswith(_MAGIC_JPEG) and _metadata(path)[1] == 1:
         w, h = size or pixel_size(path)
         surface = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h)
         surface.set_mime_data(cairo.MIME_TYPE_JPEG, Path(path).read_bytes())
@@ -68,6 +82,7 @@ def _image_surface(path: str | Path, size: tuple[int, int] | None = None) -> tup
         except cairo.Error:
             pass
     pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(path))
+    pixbuf = pixbuf.apply_embedded_orientation() or pixbuf
     w, h = pixbuf.get_width(), pixbuf.get_height()
     channels = pixbuf.get_n_channels()
     if pixbuf.get_bits_per_sample() == 8 and pixbuf.get_rowstride() == w * channels:
@@ -120,55 +135,67 @@ def _png_dpi(file: BinaryIO) -> tuple[float, float] | None:
     return None
 
 
-def _jpeg_dpi(file: BinaryIO) -> tuple[float, float] | None:
+def _jpeg_meta(file: BinaryIO) -> tuple[tuple[float, float] | None, int]:
     file.seek(len(_MAGIC_JPEG))
+    resolution: tuple[float, float] | None = None
+    orientation = 1
+    seen_jfif = False
+    seen_exif = False
     while (marker := _read_exact(file, 2)) is not None:
         if marker[0] != 0xFF or marker[1] in (0xD8, 0xDA, 0xD9):
-            return None  # image data or end of file, no density header found
+            break  # image data or end of file
         size = _read_exact(file, 2)
         if size is None:
-            return None
+            break
         size = struct.unpack(">H", size)[0] - 2
         if size < 0:
-            return None
+            break
         if marker[1] not in (0xE0, 0xE1):
             file.seek(size, 1)
             continue
         payload = _read_exact(file, size)
         if payload is None:
-            return None
+            break
         if marker[1] == 0xE0 and payload.startswith(_JFIF) and len(payload) >= 12:
+            seen_jfif = True
             unit, x, y = struct.unpack(">BHH", payload[7:12])
-            if unit == 0 or not x or not y:
-                return None  # aspect ratio only
-            factor = _CENTIMETRES_PER_INCH if unit == 2 else 1.0
-            return x * factor, y * factor
-        if marker[1] == 0xE1 and payload.startswith(_EXIF):
-            return _tiff_dpi(BytesIO(payload[len(_EXIF) :]))
-    return None
+            if unit != 0 and x and y:
+                factor = _CENTIMETRES_PER_INCH if unit == 2 else 1.0
+                resolution = (x * factor, y * factor)
+        elif marker[1] == 0xE1 and payload.startswith(_EXIF):
+            seen_exif = True
+            exif_dpi, orientation = _tiff_meta(BytesIO(payload[len(_EXIF) :]))
+            if resolution is None:
+                resolution = exif_dpi
+        if seen_jfif and seen_exif:
+            break
+    return resolution, orientation
 
 
-def _tiff_dpi(file: BinaryIO) -> tuple[float, float] | None:
-    """Resolution tags of the first IFD, from TIFF or an EXIF block."""
+def _tiff_meta(file: BinaryIO) -> tuple[tuple[float, float] | None, int]:
+    """Resolution tags and orientation of the first IFD, from TIFF or an EXIF block."""
     file.seek(0)
     header = _read_exact(file, 8)
     if header is None:
-        return None
+        return None, 1
     order = {b"II": "<", b"MM": ">"}.get(header[:2])
     if order is None or struct.unpack(order + "H", header[2:4])[0] != 42:
-        return None
+        return None, 1
     file.seek(struct.unpack(order + "I", header[4:])[0])
     first = _read_exact(file, 2)
     if first is None:
-        return None
+        return None, 1
     values: dict[int, float] = {}
     unit = 2  # TIFF's default when the tag is absent
+    orientation = 1
     for _ in range(struct.unpack(order + "H", first)[0]):
         entry = _read_exact(file, 12)
         if entry is None:
             break
         tag, kind, _, raw = struct.unpack(order + "HHI4s", entry)
-        if tag == 0x0128:
+        if tag == 0x0112:
+            orientation = struct.unpack(order + "H", raw[:2])[0]
+        elif tag == 0x0128:
             unit = struct.unpack(order + "H", raw[:2])[0]
         elif tag in (0x011A, 0x011B) and kind == 5:
             position = file.tell()
@@ -181,5 +208,5 @@ def _tiff_dpi(file: BinaryIO) -> tuple[float, float] | None:
                     values[tag] = numerator / denominator
     factor = {2: 1.0, 3: _CENTIMETRES_PER_INCH}.get(unit)
     if factor is None or 0x011A not in values or 0x011B not in values:
-        return None
-    return values[0x011A] * factor, values[0x011B] * factor
+        return None, orientation
+    return (values[0x011A] * factor, values[0x011B] * factor), orientation

@@ -161,3 +161,38 @@ def test_render_pdf_fast_paths_for_jpeg_and_tiff(tmp_path):
         assert [int(i["/Width"]) for i in embedded if i["/Subtype"] == "/Image"] == [2]
         if ext == "jpg":
             assert [i.get("/Filter") for i in embedded if i["/Subtype"] == "/Image"] == ["/DCTDecode"]
+
+
+def test_jpeg_exif_orientation_rotates_dimensions_and_pdf(tmp_path):
+    from gi.repository import GdkPixbuf, GLib
+
+    # 4x2 asymmetric RGB image saved as JPEG, then an APP1 EXIF Orientation=6 (90° CW) injected.
+    pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(
+        GLib.Bytes.new(bytes([255, 0, 0] * 4 + [0, 0, 255] * 4)),
+        GdkPixbuf.Colorspace.RGB,
+        False,
+        8,
+        4,
+        2,
+        12,
+    )
+    _, raw_jpg = pixbuf.save_to_bufferv("jpeg", ["quality"], ["95"])
+    raw_jpg = bytes(raw_jpg)
+    # Little-endian TIFF header + 1 IFD entry: tag 0x0112 (Orientation), SHORT (3), count 1, value 6.
+    ifd = (
+        b"II*\x00"
+        + struct.pack("<I", 8)
+        + struct.pack("<H", 1)
+        + struct.pack("<HHII", 0x0112, 3, 1, 6)
+        + struct.pack("<I", 0)
+    )
+    exif = b"Exif\x00\x00" + ifd
+    app1 = b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif
+    path = tmp_path / "oriented.jpg"
+    path.write_bytes(raw_jpg[:2] + app1 + raw_jpg[2:])
+
+    assert images.pixel_size(path) == (2, 4)
+    pdf = images.render_pdf(path, 72, 144, (2, 4))
+    page = PdfReader(BytesIO(pdf)).pages[0]
+    embedded = [item.get_object() for item in page["/Resources"]["/XObject"].values()]
+    assert [(int(i["/Width"]), int(i["/Height"])) for i in embedded if i["/Subtype"] == "/Image"] == [(2, 4)]

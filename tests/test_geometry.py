@@ -41,6 +41,19 @@ def test_unit_is_a_fixed_number_of_points(unit: Unit, points: float) -> None:
     assert unit.points == pytest.approx(points, abs=1e-12)
 
 
+@pytest.mark.parametrize(
+    ("unit", "step"),
+    [
+        (Unit.MILLIMETER, 1.0),
+        (Unit.CENTIMETER, 0.1),
+        (Unit.INCH, 0.05),
+        (Unit.POINT, 1.0),
+    ],
+)
+def test_unit_step_increments(unit: Unit, step: float) -> None:
+    assert unit.step == pytest.approx(step)
+
+
 @pytest.mark.parametrize("unit", list(Unit), ids=lambda unit: unit.value)
 @pytest.mark.parametrize("value", [0.0, 1.0, 25.4, 72.0, 210.0, 595.2755905511812, 792.0, 1000.0])
 def test_unit_round_trip_preserves_the_value(unit: Unit, value: float) -> None:

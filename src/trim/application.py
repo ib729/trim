@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from gettext import gettext as _
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -30,17 +32,55 @@ class TrimApplication(Adw.Application):
             ("next-page", ["<Control>Page_Down"]),
             ("previous-page", ["<Control>Page_Up"]),
             ("toggle-sidebar", ["F9"]),
+            ("shortcuts", ["<Control>question"]),
             ("about", []),
         ):
             if action == "about":
-                self._add_about()
+                self._add_action("about", self._show_about)
+                continue
+            if action == "shortcuts":
+                self._add_action("shortcuts", self._show_shortcuts)
+                self.set_accels_for_action("app.shortcuts", accelerators)
                 continue
             self.set_accels_for_action(f"win.{action}", accelerators)
 
-    def _add_about(self) -> None:
-        about = Gio.SimpleAction.new("about", None)
-        about.connect("activate", self._show_about)
-        self.add_action(about)
+    def _add_action(self, name: str, callback) -> None:
+        action = Gio.SimpleAction.new(name, None)
+        action.connect("activate", callback)
+        self.add_action(action)
+
+    def _show_shortcuts(self, _action: Gio.SimpleAction, _parameter: object) -> None:
+        dialog = Adw.ShortcutsDialog()
+        for title, items in (
+            (
+                _("Document"),
+                (
+                    (_("Open Document"), "win.open"),
+                    (_("Export as PDF"), "win.export"),
+                    (_("Print"), "win.print"),
+                    (_("Previous Page"), "win.previous-page"),
+                    (_("Next Page"), "win.next-page"),
+                ),
+            ),
+            (
+                _("View"),
+                (
+                    (_("Zoom In"), "win.zoom-in"),
+                    (_("Zoom Out"), "win.zoom-out"),
+                    (_("Fit to Window"), "win.zoom-fit"),
+                    (_("Toggle Sidebar"), "win.toggle-sidebar"),
+                ),
+            ),
+            (
+                _("General"),
+                ((_("Keyboard Shortcuts"), "app.shortcuts"),),
+            ),
+        ):
+            section = Adw.ShortcutsSection(title=title)
+            for label, action_name in items:
+                section.add(Adw.ShortcutsItem.new_from_action(label, action_name))
+            dialog.add(section)
+        dialog.present(self._window)
 
     def _show_about(self, action: Gio.SimpleAction, parameter: object) -> None:
         dialog = Adw.AboutDialog(

@@ -297,10 +297,17 @@ def test_pinch_zooms_around_the_gesture_start(window) -> None:
         def __init__(self, scale: float) -> None:
             self.scale = scale
 
-        def get_scale(self) -> float:
+        def get_scale_delta(self) -> float:
             return self.scale
 
     preview = window.preview
+    controllers = [
+        preview.observe_controllers().get_item(i)
+        for i in range(preview.observe_controllers().get_n_items())
+    ]
+    zoom_gesture = next(c for c in controllers if isinstance(c, Gtk.GestureZoom))
+    assert zoom_gesture.get_propagation_phase() == Gtk.PropagationPhase.CAPTURE
+
     preview.set_zoom(1.0)
     preview._on_pinch_begin(None)
     preview._on_pinch_scale(FakeGesture(1.5))
@@ -343,3 +350,46 @@ def test_full_length_lines_disable_the_rows_that_cannot_act(window) -> None:
 
 def test_size_row_has_no_subtitle(window) -> None:
     assert not window._scale_row.get_subtitle()
+
+
+def test_length_row_steps_follow_unit(window) -> None:
+    for unit, expected in (("in", 0.05), ("cm", 0.1), ("mm", 1.0), ("pt", 1.0)):
+        window._settings.set_string("unit", unit)
+        assert window._offset_x_row.get_adjustment().get_step_increment() == pytest.approx(expected)
+        assert window._mark_thickness_row.get_adjustment().get_step_increment() == pytest.approx(0.05)
+
+
+def test_canvas_drag_updates_offsets_and_snaps_to_center(window, a4_pdf: Path) -> None:
+    window._settings.set_double("offset-x", 0.0)
+    window._settings.set_double("offset-y", 0.0)
+    window.load_path(str(a4_pdf))
+    assert pump(lambda: window._pdf is not None)
+
+    window.preview.set_zoom(1.0)
+    window.preview._on_drag_begin(None, 0.0, 0.0)
+    window.preview._on_drag_update(None, 20.0, -30.0)
+    assert window._settings.get_double("offset-x") == pytest.approx(20.0 / (72.0 / 25.4), abs=1e-6)
+    assert window._settings.get_double("offset-y") == pytest.approx(30.0 / (72.0 / 25.4), abs=1e-6)
+    # Near center, both axes snap to 0.
+    window.preview._on_drag_update(None, 3.0, -2.0)
+    assert window._settings.get_double("offset-x") == 0.0
+    assert window._settings.get_double("offset-y") == 0.0
+    window.preview._on_drag_end(None, 3.0, -2.0)
+
+
+def test_shortcuts_action_is_registered_with_accel() -> None:
+    from gi.repository import Gio
+    from trim.application import TrimApplication
+
+    app = TrimApplication()
+    app.set_application_id(f"{APP_ID}.test{next(_WINDOWS)}")
+    app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
+    app.register(None)
+    app.activate()
+    try:
+        assert app.lookup_action("shortcuts") is not None
+        assert app.get_accels_for_action("app.shortcuts") == ["<Control>question"]
+        app.activate_action("shortcuts", None)
+    finally:
+        if app._window is not None:
+            app._window.destroy()

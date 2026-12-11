@@ -55,6 +55,16 @@ class Unit(Enum):
             Unit.POINT: 1,
         }[self]
 
+    @property
+    def step(self) -> float:
+        """Spin-button step increment for this unit."""
+        return {
+            Unit.MILLIMETER: 1.0,
+            Unit.CENTIMETER: 0.1,
+            Unit.INCH: 0.05,
+            Unit.POINT: 1.0,
+        }[self]
+
     def from_points(self, points: float) -> float:
         return points / self.points
 
