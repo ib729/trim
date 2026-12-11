@@ -15,6 +15,10 @@ install_data(
 
 install_data(
   'icons/hicolor/scalable/apps/com.ivanbelousov.trim.svg',
-  'icons/hicolor/scalable/apps/com.ivanbelousov.trim-symbolic.svg',
   install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps',
+)
+
+install_data(
+  'icons/hicolor/symbolic/apps/com.ivanbelousov.trim-symbolic.svg',
+  install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'symbolic' / 'apps',
 )

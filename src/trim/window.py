@@ -58,10 +58,15 @@ def parse_pages(spec: str, count: int) -> list[int]:
     for part in spec.replace(" ", "").split(","):
         if not part:
             continue
-        head, _, tail = part.partition("-")
+        head, separator, tail = part.partition("-")
         try:
             start = int(head)
-            end = int(tail) if tail else start
+            if tail:
+                end = int(tail)
+            elif separator:
+                end = count  # an open range such as "3-" runs to the last page
+            else:
+                end = start
         except ValueError:
             continue
         for page in range(max(start, 1), min(end, count) + 1):
@@ -79,7 +84,7 @@ class TrimWindow(Adw.ApplicationWindow):
         self._page = 0
         self._layout: Layout | None = None
         self._options: LayoutOptions | None = None
-        self._printable: Rect | None = None
+        self._margins: tuple[float, float, float, float] | None = None
         self._pdf: bytes | None = None
         self._generation = 0
         self._refresh_id = 0
@@ -91,6 +96,29 @@ class TrimWindow(Adw.ApplicationWindow):
         self._build()
         self._settings.connect("changed", self._on_settings_changed)
         self._sync_rows()
+
+    def _query_printable_area(self) -> None:
+        """Ask the default printer how close to the paper edge it can print."""
+        try:
+            Gtk.enumerate_printers(self._on_printer, None, False)
+        except Exception:  # printing is optional; keep going without margins
+            pass
+
+    def _on_printer(self, printer: Gtk.Printer, _data: object) -> bool:
+        try:
+            is_default = printer.is_default()
+        except Exception:
+            return False
+        if not is_default:
+            return False
+        try:
+            known, top, bottom, left, right = printer.get_hard_margins()
+        except Exception:
+            return True
+        if known:
+            self._margins = (top, bottom, left, right)
+            self._schedule_refresh()
+        return True
 
     # -- construction ----------------------------------------------------
 
@@ -594,6 +622,7 @@ class TrimWindow(Adw.ApplicationWindow):
         """Called once the window is shown without a document."""
         self._sync_rows()
         self._refresh_now()
+        self._query_printable_area()
 
     def _source_size(self) -> tuple[float, float]:
         if self._document is None:
@@ -633,10 +662,18 @@ class TrimWindow(Adw.ApplicationWindow):
 
         width, height = self._source_size()
         options = preferences.layout_options(self._settings, width, height)
-        layout = compute_layout(width, height, options, self._printable)
+        printable = None
+        if self._margins is not None:
+            top, bottom, left, right = self._margins
+            printable_width = options.paper_width - left - right
+            printable_height = options.paper_height - top - bottom
+            if printable_width > 0 and printable_height > 0:
+                printable = Rect(left, bottom, printable_width, printable_height)
+        layout = compute_layout(width, height, options, printable)
         self._options = options
         self._layout = layout
         self.preview.set_layout(layout)
+        self.preview.set_printable(printable)
         self._update_summary(layout)
         self._update_issues(layout)
 

@@ -96,3 +96,23 @@ def test_app_id_is_the_settings_schema_id() -> None:
 
     settings = load()
     assert settings.props.settings_schema.get_id() == APP_ID
+
+
+def test_unit_switch_in_the_sidebar_keeps_the_physical_size(window) -> None:
+    settings = window._settings
+    settings.set_double("mark-length", 5.0)  # millimetres
+    settings.set_string("unit", "in")
+    row = window._mark_length_row
+    assert row.get_value() == pytest.approx(5.0 / 25.4, abs=1e-9)
+    row.set_value(1.0)  # one inch
+    assert settings.get_double("mark-length") == pytest.approx(25.4, abs=1e-9)
+
+
+def test_preview_renders_the_composed_sheet(window, a4_pdf: Path) -> None:
+    from trim.preview import render_page
+
+    window.load_path(str(a4_pdf))
+    assert pump(lambda: window._pdf is not None)
+    surface = render_page(window._pdf, 1.0, 1.0)
+    assert surface.get_width() == pytest.approx(792, abs=1)
+    assert surface.get_height() == pytest.approx(1224, abs=1)
