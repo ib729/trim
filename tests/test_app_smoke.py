@@ -321,3 +321,19 @@ def test_zoom_stays_within_limits_and_reaches_the_label(window) -> None:
     assert preview.zoom == pytest.approx(MAX_ZOOM)
     preview.set_zoom(-1.0)
     assert preview.zoom == pytest.approx(MIN_ZOOM)
+
+
+def test_full_length_lines_disable_the_rows_that_cannot_act(window) -> None:
+    settings = window._settings
+    settings.set_boolean("marks-enabled", True)
+    settings.set_boolean("marks-full-length", True)
+    window._sync_rows()
+
+    assert window._mark_length_row.get_sensitive() is False
+    assert window._mark_offset_row.get_sensitive() is False
+    assert window._mark_thickness_row.get_sensitive() is True
+
+    settings.set_boolean("marks-full-length", False)
+    window._sync_rows()
+    assert window._mark_length_row.get_sensitive() is True
+    assert window._mark_offset_row.get_sensitive() is True

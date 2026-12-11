@@ -626,6 +626,11 @@ class TrimWindow(Adw.ApplicationWindow):
                 self._bleed_row,
             ):
                 row.set_sensitive(enabled)
+            # A full-length line lies on the trim edge, so its length and offset
+            # have nothing to act on.
+            full_length = settings.get_boolean("marks-full-length")
+            for row in (self._mark_length_row, self._mark_offset_row):
+                row.set_sensitive(enabled and not full_length)
         finally:
             self._syncing = False
 

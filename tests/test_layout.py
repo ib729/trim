@@ -85,6 +85,9 @@ def test_full_length_cut_lines_span_the_paper():
         (content.left, paper.bottom, content.left, paper.top),
         (content.right, paper.bottom, content.right, paper.top),
     )
+    # The lines sit on the trim edges, so the short marks would be hidden under
+    # them and only the lines are drawn.
+    assert layout.marks == ()
 
 
 def test_fit_scales_into_the_finish_box_and_centres():

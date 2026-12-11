@@ -292,8 +292,16 @@ def compute_layout(
         height,
     )
     bleed = content.inflate(options.bleed) if options.bleed > 0 else None
-    marks = crop_marks(content, options) if options.marks.enabled else ()
-    lines = cut_lines(paper, content) if options.marks.enabled and options.marks.full_length else ()
+    # Full-length lines run along the trim edges across the whole sheet, so they
+    # already cover where the eight short marks would be: drawing both would make
+    # the mark length a setting with no visible effect.
+    full_length = options.marks.enabled and options.marks.full_length
+    marks = (
+        crop_marks(content, options)
+        if options.marks.enabled and not options.marks.full_length
+        else ()
+    )
+    lines = cut_lines(paper, content) if full_length else ()
 
     issues: list[Issue] = []
     if width > paper.width + EPSILON or height > paper.height + EPSILON:
