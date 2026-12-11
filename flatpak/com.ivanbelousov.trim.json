@@ -49,10 +49,14 @@
             "_build",
             "build",
             "flatpak",
+            "tests",
             "**/__pycache__",
             "**/*.pyc"
           ]
         }
+      ],
+      "post-install": [
+        "glib-compile-schemas ${FLATPAK_DEST}/share/glib-2.0/schemas"
       ]
     }
   ]
