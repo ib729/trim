@@ -229,6 +229,7 @@ class TrimWindow(Adw.ApplicationWindow):
         self._stack.set_vexpand(True)
         self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.preview = Preview()
+        self.preview.connect("notify::zoom", lambda *_: self._update_zoom_label())
         self._stack.add_named(self._build_empty_state(), "empty")
         self._stack.add_named(self.preview, "preview")
         self._stack.set_visible_child_name("empty")
@@ -661,7 +662,6 @@ class TrimWindow(Adw.ApplicationWindow):
         self._sync_rows()
         self._refresh_now()
         self.preview.fit()
-        self._update_zoom_label()
 
     def finish_startup(self) -> None:
         """Called once the window is shown without a document."""
@@ -793,11 +793,9 @@ class TrimWindow(Adw.ApplicationWindow):
 
     def _fit(self) -> None:
         self.preview.fit()
-        self._update_zoom_label()
 
     def _zoom_by(self, factor: float) -> None:
         self.preview.set_zoom(self.preview.zoom * factor)
-        self._update_zoom_label()
 
     def _update_zoom_label(self) -> None:
         self._zoom_label.set_text(f"{round(self.preview.zoom * 100)} %")

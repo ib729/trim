@@ -256,3 +256,68 @@ def test_reset_restores_document_defaults_and_spares_session_state(window) -> No
     # Window and session state is not document settings.
     assert settings.get_boolean("sidebar-visible") is False
     assert settings.get_string("export-directory") == "/tmp"
+
+
+def test_wheel_zoom_moves_one_step_per_notch() -> None:
+    from trim.preview import ZOOM_STEP, wheel_zoom_factor
+
+    assert wheel_zoom_factor(-1.0) == pytest.approx(ZOOM_STEP)
+    assert wheel_zoom_factor(1.0) == pytest.approx(1 / ZOOM_STEP)
+    # A trackpad flick arrives in fractions of a notch, a flung wheel in large ones.
+    assert wheel_zoom_factor(-0.5) == pytest.approx(ZOOM_STEP**0.5)
+    assert wheel_zoom_factor(-50.0) == pytest.approx(ZOOM_STEP**3)
+
+
+def test_ctrl_scroll_zooms_and_plain_scroll_does_not(window) -> None:
+    from gi.repository import Gdk, Gtk
+
+    from trim.preview import ZOOM_STEP
+
+    preview = window.preview
+    preview.set_zoom(1.0)
+
+    model = preview.observe_controllers()
+    controllers = [model.get_item(index) for index in range(model.get_n_items())]
+    assert any(isinstance(one, Gtk.EventControllerScroll) for one in controllers)
+    assert any(isinstance(one, Gtk.GestureZoom) for one in controllers)
+
+    assert preview.scroll_zoom(Gdk.ModifierType(0), -1.0) is False
+    assert preview.zoom == pytest.approx(1.0), "a plain wheel must still scroll"
+
+    assert preview.scroll_zoom(Gdk.ModifierType.CONTROL_MASK, -1.0) is True
+    assert preview.zoom == pytest.approx(ZOOM_STEP)
+    assert preview.scroll_zoom(Gdk.ModifierType.CONTROL_MASK, 1.0) is True
+    assert preview.zoom == pytest.approx(1.0)
+
+
+def test_pinch_zooms_around_the_gesture_start(window) -> None:
+    class FakeGesture:
+        def __init__(self, scale: float) -> None:
+            self.scale = scale
+
+        def get_scale(self) -> float:
+            return self.scale
+
+    preview = window.preview
+    preview.set_zoom(1.0)
+    preview._on_pinch_begin(None)
+    preview._on_pinch_scale(FakeGesture(1.5))
+    assert preview.zoom == pytest.approx(1.5)
+    preview._on_pinch_scale(FakeGesture(2.0))
+    assert preview.zoom == pytest.approx(2.0), "the gesture scale is cumulative"
+    preview._on_pinch_end(None)
+    preview._on_pinch_scale(FakeGesture(2.0))
+    assert preview.zoom == pytest.approx(2.0), "a finished gesture must not zoom again"
+
+
+def test_zoom_stays_within_limits_and_reaches_the_label(window) -> None:
+    from trim.preview import MAX_ZOOM, MIN_ZOOM
+
+    preview = window.preview
+    preview.set_zoom(2.0)
+    assert window._zoom_label.get_text() == "200 %"
+
+    preview.set_zoom(1e6)
+    assert preview.zoom == pytest.approx(MAX_ZOOM)
+    preview.set_zoom(-1.0)
+    assert preview.zoom == pytest.approx(MIN_ZOOM)

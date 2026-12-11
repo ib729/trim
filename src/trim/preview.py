@@ -18,7 +18,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 gi.require_version("Poppler", "0.18")
-from gi.repository import GLib, Gtk, Pango, PangoCairo, Poppler
+from gi.repository import Gdk, GObject, GLib, Gtk, Pango, PangoCairo, Poppler
 
 from .geometry import Layout, Rect
 
@@ -38,6 +38,11 @@ TRIM_COLOR = (0.21, 0.52, 0.89, 0.95)
 BLEED_COLOR = (0.88, 0.11, 0.14, 0.85)
 PRINTABLE_COLOR = (0.55, 0.55, 0.55, 0.85)
 PAPER_EDGE = (0.5, 0.5, 0.5, 0.35)
+
+
+def wheel_zoom_factor(dy: float) -> float:
+    """Zoom multiplier for one scroll event; one wheel notch is one ZOOM_STEP."""
+    return ZOOM_STEP ** -max(min(dy, 3.0), -3.0)
 
 
 def render_page(pdf: bytes, scale: float, index: int = 0) -> cairo.ImageSurface:
@@ -67,6 +72,9 @@ def render_page(pdf: bytes, scale: float, index: int = 0) -> cairo.ImageSurface:
 class Preview(Gtk.ScrolledWindow):
     """Scrollable preview of the composed sheet."""
 
+    #: Pixels per point of paper. Bindable so every zoom source updates the label.
+    zoom = GObject.Property(type=float, default=1.0, minimum=MIN_ZOOM, maximum=MAX_ZOOM)
+
     def __init__(self) -> None:
         super().__init__()
         self.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
@@ -81,14 +89,25 @@ class Preview(Gtk.ScrolledWindow):
         self._surface: cairo.ImageSurface | None = None
         self._surface_pdf: bytes | None = None
         self._surface_scale = 0.0
-        self._zoom = 1.0
+        self._pinch_zoom = 0.0
         self._token = 0
         self._render_id = 0
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="trim-preview")
 
-    @property
-    def zoom(self) -> float:
-        return self._zoom
+        self.connect("notify::zoom", self._on_zoom_changed)
+
+        # Ctrl with a wheel or a two-finger swipe zooms; without it the events
+        # scroll, so the controller has to run before the scrolled window's own.
+        wheel = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
+        wheel.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        wheel.connect("scroll", self._on_scroll)
+        self.add_controller(wheel)
+
+        pinch = Gtk.GestureZoom()
+        pinch.connect("begin", self._on_pinch_begin)
+        pinch.connect("scale-changed", self._on_pinch_scale)
+        pinch.connect("end", self._on_pinch_end)
+        self.add_controller(pinch)
 
     def set_layout(self, layout: Layout | None) -> None:
         self._layout = layout
@@ -107,18 +126,40 @@ class Preview(Gtk.ScrolledWindow):
 
     def set_zoom(self, zoom: float) -> None:
         zoom = min(max(zoom, MIN_ZOOM), MAX_ZOOM)
-        if abs(zoom - self._zoom) < 1e-6:
+        if abs(zoom - self.zoom) < 1e-6:
             return
-        self._zoom = zoom
+        self.zoom = zoom
+
+    def _on_zoom_changed(self, *_args: object) -> None:
         self._resize()
         self._area.queue_draw()
         self._schedule_render()
 
+    def _on_scroll(self, controller: Gtk.EventControllerScroll, _dx: float, dy: float) -> bool:
+        return self.scroll_zoom(controller.get_current_event_state(), dy)
+
+    def scroll_zoom(self, state: Gdk.ModifierType, dy: float) -> bool:
+        """Zoom with Ctrl held, so a plain wheel or swipe still scrolls."""
+        if not state & Gdk.ModifierType.CONTROL_MASK or abs(dy) < 1e-6:
+            return False
+        self.set_zoom(self.zoom * wheel_zoom_factor(dy))
+        return True
+
+    def _on_pinch_begin(self, _gesture: Gtk.GestureZoom, *_args: object) -> None:
+        self._pinch_zoom = self.zoom
+
+    def _on_pinch_scale(self, gesture: Gtk.GestureZoom, *_args: object) -> None:
+        if self._pinch_zoom > 0:
+            self.set_zoom(self._pinch_zoom * gesture.get_scale())
+
+    def _on_pinch_end(self, _gesture: Gtk.GestureZoom, *_args: object) -> None:
+        self._pinch_zoom = 0.0
+
     def zoom_in(self) -> None:
-        self.set_zoom(self._zoom * ZOOM_STEP)
+        self.set_zoom(self.zoom * ZOOM_STEP)
 
     def zoom_out(self) -> None:
-        self.set_zoom(self._zoom / ZOOM_STEP)
+        self.set_zoom(self.zoom / ZOOM_STEP)
 
     def fit(self) -> None:
         layout = self._layout
@@ -149,8 +190,8 @@ class Preview(Gtk.ScrolledWindow):
             self._area.set_size_request(-1, -1)
             return
         self._area.set_size_request(
-            max(1, round(layout.paper.width * self._zoom) + 2 * PAGE_MARGIN),
-            max(1, round(layout.paper.height * self._zoom) + 2 * PAGE_MARGIN),
+            max(1, round(layout.paper.width * self.zoom) + 2 * PAGE_MARGIN),
+            max(1, round(layout.paper.height * self.zoom) + 2 * PAGE_MARGIN),
         )
 
     def _schedule_render(self) -> None:
@@ -162,7 +203,7 @@ class Preview(Gtk.ScrolledWindow):
         self._render_id = 0
         if self._pdf is None or self._layout is None:
             return False
-        scale = min(self._zoom * max(self._area.get_scale_factor(), 1), MAX_RENDER_SCALE)
+        scale = min(self.zoom * max(self._area.get_scale_factor(), 1), MAX_RENDER_SCALE)
         if (
             self._surface is not None
             and self._surface_pdf is self._pdf
@@ -196,7 +237,7 @@ class Preview(Gtk.ScrolledWindow):
         layout = self._layout
         if layout is None:
             return
-        zoom = self._zoom
+        zoom = self.zoom
         paper_width = layout.paper.width * zoom
         paper_height = layout.paper.height * zoom
         left = max(PAGE_MARGIN, (width - paper_width) / 2)
