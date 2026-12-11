@@ -1,0 +1,59 @@
+{
+  "app-id": "com.ivanbelousov.trim",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "48",
+  "sdk": "org.gnome.Sdk",
+  "command": "trim",
+  "finish-args": [
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--share=ipc",
+    "--device=dri",
+    "--filesystem=xdg-download",
+    "--env=GTK_USE_PORTAL=1"
+  ],
+  "build-options": {
+    "cflags": "-O2",
+    "cxxflags": "-O2",
+    "env": {
+      "HOME": "/var/tmp",
+      "PKG_CONFIG_PATH": "/app/lib/pkgconfig:/app/share/pkgconfig:/usr/lib/pkgconfig:/usr/share/pkgconfig",
+      "TMPDIR": "/var/tmp"
+    }
+  },
+  "modules": [
+    {
+      "name": "python3-pypdf",
+      "buildsystem": "simple",
+      "build-commands": [
+        "pip3 install --no-index --find-links=\"file://${PWD}\" --prefix=\"${FLATPAK_DEST}\" --no-build-isolation pypdf==7.3.1"
+      ],
+      "sources": [
+        {
+          "type": "file",
+          "url": "https://files.pythonhosted.org/packages/e5/d0/f3a47dbd3f5b0cb678f4b58f0ee38e44eb168b0a9f0e1b462fa946be5a43/pypdf-7.3.1.tar.gz",
+          "sha256": "b4ff1c72c540a8491e7bab197e34eb4f21db5d92e4c962a66b1cf4abf336e234"
+        }
+      ]
+    },
+    {
+      "name": "trim",
+      "buildsystem": "meson",
+      "sources": [
+        {
+          "type": "dir",
+          "path": "..",
+          "skip": [
+            ".git",
+            ".venv",
+            "_build",
+            "build",
+            "flatpak",
+            "**/__pycache__",
+            "**/*.pyc"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+src/trim/geometry.py
+src/trim/window.py
+src/trim/preview.py
+src/trim/document.py
+src/trim/processing.py
+src/trim/printing.py
+src/trim/application.py
+src/trim/images.py
+src/trim/settings.py
+data/com.ivanbelousov.trim.desktop
+data/com.ivanbelousov.trim.metainfo.xml

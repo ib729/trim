@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Trim
+GenericName=Print Preparation
+Comment=Place a document on a larger sheet and add crop marks
+Exec=trim %U
+Icon=com.ivanbelousov.trim
+Terminal=false
+Categories=Graphics;Office;
+MimeType=application/pdf;image/png;image/jpeg;image/tiff;image/webp;
+StartupNotify=true
+Keywords=print;crop;marks;imposition;bleed;trim;pdf;
+X-GNOME-Gettext-Domain=trim

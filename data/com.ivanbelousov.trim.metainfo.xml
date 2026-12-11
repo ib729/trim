@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.ivanbelousov.trim</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Trim</name>
+  <summary>Prepare documents and images for printing and cutting</summary>
+  <developer id="com.ivanbelousov">
+    <name>Ivan Belousov</name>
+  </developer>
+  <description>
+    <p>
+      Trim places a document or an image on a larger sheet of paper, leaving
+      room for trim marks, bleed and cutting around the finished size.
+    </p>
+    <p>
+      Pick a paper size and a finishing size, set the scale and the offset,
+      then print the sheet or export it as a PDF. Trim checks your settings
+      against the sheet and warns you when the document, the bleed or the crop
+      marks would fall outside the paper.
+    </p>
+    <ul>
+      <li>Paper presets from A0 to A6, plus US Letter, Legal, Tabloid, Ledger and Executive</li>
+      <li>Actual size, fit to page or a custom scale, in millimetres, centimetres, inches or points</li>
+      <li>Configurable crop marks, bleed and full-length cut lines</li>
+      <li>Accepts PDF, PNG, JPEG, TIFF and WebP files</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.ivanbelousov.trim.desktop</launchable>
+  <provides>
+    <binary>trim</binary>
+  </provides>
+  <categories>
+    <category>Graphics</category>
+  </categories>
+  <branding>
+    <color type="primary" scheme_preference="light">#3584e4</color>
+    <color type="primary" scheme_preference="dark">#78aeed</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-11"/>
+  </releases>
+</component>
