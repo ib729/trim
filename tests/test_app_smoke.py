@@ -171,3 +171,42 @@ def test_window_paints_itself(window, a4_pdf: Path) -> None:
     paintable.snapshot(snapshot, 1180, 780)
     node = snapshot.to_node()
     assert node is not None, "the window produced an empty render node"
+
+
+def test_print_export_draws_the_sheet_at_actual_size(a4_pdf: Path, tmp_path: Path) -> None:
+    """The print operation, run against GTK's PDF backend, keeps the geometry."""
+    from pypdf import PdfReader
+
+    from trim.geometry import LayoutOptions, ScaleMode, inch, mm
+    from trim.printing import sheet_operation
+    from trim.processing import compose_pdf
+
+    options = LayoutOptions(
+        paper_width=inch(11),
+        paper_height=inch(17),
+        finish_width=mm(210),
+        finish_height=mm(297),
+        scale_mode=ScaleMode.ACTUAL,
+    )
+    composed = tmp_path / "composed.pdf"
+    composed.write_bytes(compose_pdf(a4_pdf.read_bytes(), [0], options))
+    printed = tmp_path / "printed.pdf"
+
+    operation = sheet_operation(str(composed), window_layout(options))
+    operation.set_export_filename(str(printed))
+    operation.run(Gtk.PrintOperationAction.EXPORT, None)
+
+    assert printed.is_file(), "the print backend produced no file"
+    reader = PdfReader(str(printed))
+    box = reader.pages[0].mediabox
+    assert float(box.width) == pytest.approx(792.0, abs=0.5)
+    assert float(box.height) == pytest.approx(1224.0, abs=0.5)
+    # GTK's print backend rasterises what Poppler hands it, so the page carries
+    # an image of the sheet rather than the original text objects.
+    assert reader.pages[0].get_contents().get_data().strip()
+
+
+def window_layout(options):
+    from trim.geometry import compute_layout, mm
+
+    return compute_layout(mm(210), mm(297), options)
