@@ -796,6 +796,31 @@ class TrimWindow(Adw.ApplicationWindow):
         if not self._selected_pages():
             self._toast(_("The page range does not contain any page."))
             return
+        if self._layout is not None and self._layout.issues:
+            dialog = Adw.AlertDialog(
+                heading=_("Export Anyway?"),
+                body="\n\n".join(issue.message for issue in self._layout.issues),
+            )
+            dialog.add_response("cancel", _("Cancel"))
+            dialog.add_response("export", _("Export"))
+            dialog.set_response_appearance("export", Adw.ResponseAppearance.SUGGESTED)
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.choose(self, None, self._export_confirmed)
+            return
+        self._choose_export_file()
+
+    def _export_confirmed(self, dialog: Adw.AlertDialog, result) -> None:
+        try:
+            response = dialog.choose_finish(result)
+        except GLib.Error:
+            return
+        if response == "export":
+            self._choose_export_file()
+
+    def _choose_export_file(self) -> None:
+        if self._document is None:
+            return
         dialog = Gtk.FileDialog(title=_("Export PDF"))
         dialog.set_initial_name(self._document.path.with_suffix(".pdf").name)
         folder = self._settings.get_string("export-directory")
