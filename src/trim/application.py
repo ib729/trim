@@ -6,7 +6,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, Gio
 
 from . import APP_ID, VERSION
 
@@ -47,10 +47,7 @@ class TrimApplication(Adw.Application):
             application_name="Trim",
             application_icon=APP_ID,
             developer_name="Ivan Belousov",
-            developers=["Ivan Belousov"],
             version=VERSION,
-            license_type=Gtk.License.MIT_X11,
-            comments="Place documents and images on a larger sheet and add precise crop marks.",
         )
         dialog.present(self._window)
 
