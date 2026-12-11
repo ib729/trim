@@ -220,6 +220,7 @@ class Layout:
     issues: tuple[Issue, ...]
     source_width: float
     source_height: float
+    unit: Unit = Unit.MILLIMETER
 
 
 def _mark_gap(options: LayoutOptions) -> float:
@@ -330,6 +331,7 @@ def compute_layout(
         issues=tuple(issues),
         source_width=source_width,
         source_height=source_height,
+        unit=unit,
     )
 
 
