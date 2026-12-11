@@ -36,12 +36,14 @@ def _compile_bundled_schema() -> Gio.SettingsSchema:
     source = _SCHEMA_DIR / f"{APP_ID}.gschema.xml"
     if not source.exists():
         raise RuntimeError(f"No settings schema found for {APP_ID}.")
-    compiler = shutil.which("glib-compile-schemas")
-    if compiler is None:
-        raise RuntimeError("glib-compile-schemas is required to load the settings schema.")
     cache = Path(GLib.get_user_cache_dir()) / "trim" / "schemas"
-    cache.mkdir(parents=True, exist_ok=True)
-    subprocess.run([compiler, "--strict", f"--targetdir={cache}", str(source.parent)], check=True)
+    compiled = cache / "gschemas.compiled"
+    if not compiled.exists() or compiled.stat().st_mtime < source.stat().st_mtime:
+        compiler = shutil.which("glib-compile-schemas")
+        if compiler is None:
+            raise RuntimeError("glib-compile-schemas is required to load the settings schema.")
+        cache.mkdir(parents=True, exist_ok=True)
+        subprocess.run([compiler, "--strict", f"--targetdir={cache}", str(source.parent)], check=True)
     local = Gio.SettingsSchemaSource.new_from_directory(
         str(cache), Gio.SettingsSchemaSource.get_default(), False
     )

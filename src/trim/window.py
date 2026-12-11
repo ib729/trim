@@ -116,6 +116,7 @@ class TrimWindow(Adw.ApplicationWindow):
         self._load_generation = 0
         self._refresh_id = 0
         self._syncing = False
+        self._writing_settings = False
         self._notes: list[str] = []
         self._issues: list[str] = []
         self._lengths: dict[str, tuple[Adw.SpinRow, bool]] = {}
@@ -175,7 +176,7 @@ class TrimWindow(Adw.ApplicationWindow):
 
         self._install_actions()
         self._install_drop()
-        self.preview.connect("map", lambda *_: GLib.idle_add(self._fit_after_map, priority=GLib.PRIORITY_LOW))
+        self.preview.connect("map", lambda *_: GLib.idle_add(self._fit_after_map))
         self.connect("close-request", self._on_close)
 
     def _build_header(self) -> Adw.HeaderBar:
@@ -272,7 +273,6 @@ class TrimWindow(Adw.ApplicationWindow):
 
         self._scale_row = Adw.ComboRow(
             title=_("Size"),
-            subtitle=_("The aspect ratio is always kept"),
             model=Gtk.StringList.new([SCALE_LABELS[mode] for mode in SCALE_ORDER]),
         )
         self._scale_row.connect("notify::selected", self._on_scale_changed)
@@ -484,34 +484,45 @@ class TrimWindow(Adw.ApplicationWindow):
         row.connect("notify::value", self._on_length_changed, key)
         return row
 
+    def _write_setting(self, writer) -> None:
+        self._writing_settings = True
+        try:
+            writer()
+        finally:
+            self._writing_settings = False
+
     def _on_length_changed(self, row: Adw.SpinRow, _param: object, key: str) -> None:
         if self._syncing:
             return
         points = self._lengths[key][1]
         value = row.get_value()
         stored = value if points else value * preferences.unit(self._settings).points / POINTS_PER_MM
-        self._settings.set_double(key, stored)
+        self._write_setting(lambda: self._settings.set_double(key, stored))
         self._schedule_refresh()
 
     def _on_percent_changed(self, row: Adw.SpinRow, _param: object) -> None:
         if self._syncing:
             return
-        self._settings.set_double("scale-percent", row.get_value())
+        self._write_setting(lambda: self._settings.set_double("scale-percent", row.get_value()))
         self._schedule_refresh()
 
     def _on_color_changed(self, button: Gtk.ColorDialogButton, _param: object) -> None:
         if self._syncing:
             return
         color = button.get_rgba()
-        self._settings.set_string(
-            "mark-color", preferences.color_hex((color.red, color.green, color.blue))
+        self._write_setting(
+            lambda: self._settings.set_string(
+                "mark-color", preferences.color_hex((color.red, color.green, color.blue))
+            )
         )
         self._schedule_refresh()
 
     def _on_scale_changed(self, row: Adw.ComboRow, _param: object) -> None:
         if self._syncing:
             return
-        self._settings.set_string("scale-mode", SCALE_ORDER[row.get_selected()].value)
+        self._write_setting(
+            lambda: self._settings.set_string("scale-mode", SCALE_ORDER[row.get_selected()].value)
+        )
         self._sync_rows()
         self._schedule_refresh()
 
@@ -520,43 +531,57 @@ class TrimWindow(Adw.ApplicationWindow):
             return
         index = row.get_selected()
         key = PAPERS[index].key if index < len(PAPERS) else CUSTOM_PAPER
-        self._settings.set_string("paper-preset", key)
+        self._write_setting(lambda: self._settings.set_string("paper-preset", key))
         self._sync_rows()
         self._schedule_refresh()
 
     def _on_orientation_changed(self, row: Adw.ComboRow, _param: object) -> None:
         if self._syncing:
             return
-        self._settings.set_boolean("paper-landscape", row.get_selected() == 1)
+        self._write_setting(
+            lambda: self._settings.set_boolean("paper-landscape", row.get_selected() == 1)
+        )
+        self._sync_rows()
         self._schedule_refresh()
 
     def _on_unit_changed(self, row: Adw.ComboRow, _param: object) -> None:
         if self._syncing:
             return
-        self._settings.set_string("unit", UNIT_ORDER[row.get_selected()].value)
+        self._write_setting(
+            lambda: self._settings.set_string("unit", UNIT_ORDER[row.get_selected()].value)
+        )
         self._sync_rows()
         self._schedule_refresh()
 
     def _on_range_changed(self, row: Adw.ComboRow, _param: object) -> None:
         if self._syncing:
             return
-        self._settings.set_string("page-range", RANGE_ORDER[row.get_selected()])
+        self._write_setting(
+            lambda: self._settings.set_string("page-range", RANGE_ORDER[row.get_selected()])
+        )
         self._sync_rows()
 
     def _on_range_spec_changed(self, row: Adw.EntryRow, _param: object) -> None:
         if self._syncing:
             return
-        self._settings.set_string("page-range-spec", row.get_text())
+        self._write_setting(lambda: self._settings.set_string("page-range-spec", row.get_text()))
 
-    def _on_settings_changed(self, _settings: Gio.Settings, _key: str) -> None:
-        self._sync_rows()
-        self._schedule_refresh()
+    def _on_settings_changed(self, _settings: Gio.Settings, key: str) -> None:
+        if key in ("window-width", "window-height", "sidebar-visible", "export-directory"):
+            return
+        if not self._writing_settings:
+            self._sync_rows()
+        if key not in ("page-range", "page-range-spec"):
+            self._schedule_refresh()
 
     def _reset_to_defaults(self) -> None:
-        self._settings.delay()
-        for key in RESET_KEYS:
-            self._settings.reset(key)
-        self._settings.apply()
+        def apply_reset() -> None:
+            self._settings.delay()
+            for key in RESET_KEYS:
+                self._settings.reset(key)
+            self._settings.apply()
+
+        self._write_setting(apply_reset)
         self._sync_rows()
         self._refresh_now()
         self._toast(_("Settings reset to defaults"))
@@ -665,6 +690,8 @@ class TrimWindow(Adw.ApplicationWindow):
         except Exception as error:  # an unreadable file must not kill the window
             self._show_error(_("Could not open “{name}”").format(name=path.name), str(error))
             return False
+        if self._document is not None:
+            self.preview.set_pdf(None)
         self._document = loaded
         self._page = 0
         self._notes = []
@@ -685,7 +712,6 @@ class TrimWindow(Adw.ApplicationWindow):
 
     def finish_startup(self) -> None:
         """Called once the window is shown without a document."""
-        self._sync_rows()
         self._refresh_now()
         self._query_printable_area()
 

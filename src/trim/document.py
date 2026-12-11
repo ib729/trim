@@ -81,7 +81,7 @@ def _load_image(path: Path) -> Document:
     height = pixel_height / dpi_y * 72.0
     return Document(
         path=path,
-        data=images.render_pdf(path, width, height),
+        data=images.render_pdf(path, width, height, (pixel_width, pixel_height)),
         sizes=((width, height),),
         resolution=resolution,
     )

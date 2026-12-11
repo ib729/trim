@@ -53,17 +53,44 @@ def dpi(path: str | Path) -> tuple[float, float] | None:
     return None  # WebP and unknown files record no physical resolution
 
 
-def render_pdf(path: str | Path, width: float, height: float) -> bytes:
+def _image_surface(path: str | Path, size: tuple[int, int] | None = None) -> tuple[cairo.ImageSurface, bytearray | None]:
+    """Build a Cairo surface for `path`, avoiding PNG re-encoding when possible."""
+    with open(path, "rb") as file:
+        head = file.read(8)
+    if head.startswith(_MAGIC_JPEG):
+        w, h = size or pixel_size(path)
+        surface = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h)
+        surface.set_mime_data(cairo.MIME_TYPE_JPEG, Path(path).read_bytes())
+        return surface, None
+    if head.startswith(_MAGIC_PNG):
+        try:
+            return cairo.ImageSurface.create_from_png(str(path)), None
+        except cairo.Error:
+            pass
+    pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(path))
+    w, h = pixbuf.get_width(), pixbuf.get_height()
+    channels = pixbuf.get_n_channels()
+    if pixbuf.get_bits_per_sample() == 8 and pixbuf.get_rowstride() == w * channels:
+        raw = pixbuf.get_pixels()
+        if channels == 3 or (channels == 4 and raw[3::4].count(255) == w * h):
+            buf = bytearray(w * h * 4)
+            buf[0::4] = raw[2::channels]
+            buf[1::4] = raw[1::channels]
+            buf[2::4] = raw[0::channels]
+            return cairo.ImageSurface.create_for_data(buf, cairo.FORMAT_RGB24, w, h, w * 4), buf
+    _, encoded = pixbuf.save_to_bufferv("png")
+    return cairo.ImageSurface.create_from_png(BytesIO(bytes(encoded))), None
+
+
+def render_pdf(
+    path: str | Path, width: float, height: float, size: tuple[int, int] | None = None
+) -> bytes:
     """A one-page PDF, `width` x `height` points, with the image filling it.
 
     The image is embedded once at its own pixel size and placed by the page
     transform, so no pixel is thrown away before it reaches the printer.
     """
-    pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(path))
-    # shortcut: cairo only decodes PNG, so the pixbuf is re-encoded in memory;
-    # swap channels by hand if peak memory on huge photos becomes a problem.
-    _, encoded = pixbuf.save_to_bufferv("png")
-    image = cairo.ImageSurface.create_from_png(BytesIO(bytes(encoded)))
+    image, _backing = _image_surface(path, size)
     buffer = BytesIO()
     surface = cairo.PDFSurface(buffer, width, height)
     context = cairo.Context(surface)

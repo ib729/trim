@@ -213,3 +213,43 @@ def test_visible_rect_prefers_trimbox(trimbox_pdf: Path) -> None:
     assert (rect.x, rect.y) == pytest.approx((0.0, 0.0))
     assert rect.width == pytest.approx(A4[0], abs=1e-6)
     assert rect.height == pytest.approx(A4[1], abs=1e-6)
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_compose_pdf_handles_all_page_rotations_and_mark_styles(
+    a4_pdf: Path, tmp_path: Path, rotation: int
+) -> None:
+    from pypdf import PdfWriter
+    from pypdf.generic import NameObject, NumberObject
+
+    writer = PdfWriter()
+    page = writer.add_page(read(a4_pdf.read_bytes()).pages[0])
+    if rotation:
+        page[NameObject("/Rotate")] = NumberObject(rotation)
+    buf = io.BytesIO()
+    writer.write(buf)
+
+    opts = options(
+        paper_width=TABLOID[1] if rotation in (90, 270) else TABLOID[0],
+        paper_height=TABLOID[0] if rotation in (90, 270) else TABLOID[1],
+        marks=MarkOptions(thickness=1.0, full_length=True),
+    )
+    composed = compose_pdf(buf.getvalue(), [0], opts)
+    out_page = read(composed).pages[0]
+    assert "Trim acceptance page" in out_page.extract_text()
+    assert out_page.get("/Rotate", 0) == 0
+    surface = render(composed, tmp_path / f"rot-{rotation}")
+    w, h = (A4[1], A4[0]) if rotation in (90, 270) else A4
+    layout = compute_layout(w, h, opts)
+    for x1, y1, x2, y2 in layout.cut_lines:
+        assert dark_at(surface, (x1 + x2) / 2, (y1 + y2) / 2)
+    dashed_pdf = compose_pdf(
+        buf.getvalue(),
+        [0],
+        options(
+            paper_width=opts.paper_width,
+            paper_height=opts.paper_height,
+            marks=MarkOptions(thickness=1.0, dashed=True, full_length=True),
+        ),
+    )
+    assert b"] 0 d" in read(dashed_pdf).pages[0].get_contents().get_data()

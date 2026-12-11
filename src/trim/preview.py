@@ -7,8 +7,6 @@ user sees is what gets written to the file.
 from __future__ import annotations
 
 import math
-import os
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import cairo
@@ -48,26 +46,20 @@ def wheel_zoom_factor(dy: float) -> float:
 
 def render_page(pdf: bytes, scale: float, index: int = 0) -> cairo.ImageSurface:
     """Render one page of `pdf` at `scale` pixels per point."""
-    handle, path = tempfile.mkstemp(suffix=".pdf", prefix="trim-preview-")
-    try:
-        with os.fdopen(handle, "wb") as file:
-            file.write(pdf)
-        document = Poppler.Document.new_from_file(f"file://{path}", None)
-        page = document.get_page(index)
-        width, height = page.get_size()
-        surface = cairo.ImageSurface(
-            cairo.FORMAT_ARGB32,
-            max(1, math.ceil(width * scale)),
-            max(1, math.ceil(height * scale)),
-        )
-        context = cairo.Context(surface)
-        context.set_source_rgb(1.0, 1.0, 1.0)
-        context.paint()
-        context.scale(scale, scale)
-        page.render(context)
-        return surface
-    finally:
-        os.unlink(path)
+    document = Poppler.Document.new_from_bytes(GLib.Bytes.new(pdf), None)
+    page = document.get_page(index)
+    width, height = page.get_size()
+    surface = cairo.ImageSurface(
+        cairo.FORMAT_ARGB32,
+        max(1, math.ceil(width * scale)),
+        max(1, math.ceil(height * scale)),
+    )
+    context = cairo.Context(surface)
+    context.set_source_rgb(1.0, 1.0, 1.0)
+    context.paint()
+    context.scale(scale, scale)
+    page.render(context)
+    return surface
 
 
 class Preview(Gtk.ScrolledWindow):
@@ -121,9 +113,19 @@ class Preview(Gtk.ScrolledWindow):
 
     def set_pdf(self, pdf: bytes | None) -> None:
         """Show a new composed sheet, keeping the previous frame until it lands."""
+        if self._render_id:
+            GLib.source_remove(self._render_id)
+            self._render_id = 0
         self._pdf = pdf
+        if pdf is None:
+            self._token += 1
+            self._surface = None
+            self._surface_pdf = None
+            self._surface_scale = 0.0
+            self._area.queue_draw()
+            return
         self._area.queue_draw()
-        self._schedule_render()
+        self._render_now()
 
     def set_zoom(self, zoom: float) -> None:
         zoom = min(max(zoom, MIN_ZOOM), MAX_ZOOM)
@@ -134,7 +136,13 @@ class Preview(Gtk.ScrolledWindow):
     def _on_zoom_changed(self, *_args: object) -> None:
         self._resize()
         self._area.queue_draw()
-        self._schedule_render()
+        if self._surface is None and self._pdf is not None:
+            if self._render_id:
+                GLib.source_remove(self._render_id)
+                self._render_id = 0
+            self._render_now()
+        else:
+            self._schedule_render()
 
     def _on_scroll(self, controller: Gtk.EventControllerScroll, _dx: float, dy: float) -> bool:
         return self.scroll_zoom(controller.get_current_event_state(), dy)
@@ -168,6 +176,9 @@ class Preview(Gtk.ScrolledWindow):
             return
         width = self.get_width()
         height = self.get_height()
+        if (width <= 1 or height <= 1) and (parent := self.get_parent()) is not None:
+            width = parent.get_width()
+            height = parent.get_height()
         if width <= 1 or height <= 1:
             return
         self.set_zoom(

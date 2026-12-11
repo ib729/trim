@@ -1,10 +1,6 @@
-"""Crop marks as a Cairo vector overlay, later merged into the output PDF."""
+"""Crop marks as raw PDF vector operators appended to the composed page."""
 
 from __future__ import annotations
-
-import io
-
-import cairo
 
 from .geometry import Layout, LayoutOptions, mm
 
@@ -12,28 +8,25 @@ from .geometry import Layout, LayoutOptions, mm
 DASH_PATTERN: tuple[float, float] = (mm(2), mm(1))
 
 
-def marks_pdf(layout: Layout, options: LayoutOptions) -> bytes:
-    """Draw the marks of `layout` as a single-page PDF the size of the paper.
-
-    The overlay uses PDF points, so the marks land exactly on the trim edges
-    without any resolution loss.
-    """
+def marks_stream(layout: Layout, options: LayoutOptions) -> bytes:
+    """PDF content-stream operators for the marks of `layout`."""
     marks = options.marks
-    buffer = io.BytesIO()
-    surface = cairo.PDFSurface(buffer, layout.paper.width, layout.paper.height)
-    context = cairo.Context(surface)
-    context.set_source_rgb(*marks.color)
-    context.set_line_width(marks.thickness)
-    context.set_line_cap(cairo.LINE_CAP_BUTT)
-    context.set_dash(DASH_PATTERN if marks.dashed else ())
-
-    height = layout.paper.height
-    for segment in (*layout.marks, *layout.cut_lines):
-        x1, y1, x2, y2 = segment
-        # Cairo's PDF surface has a top-left origin, the layout a bottom-left one.
-        context.move_to(x1, height - y1)
-        context.line_to(x2, height - y2)
-        context.stroke()
-
-    surface.finish()
-    return buffer.getvalue()
+    if not marks.enabled or not (layout.marks or layout.cut_lines):
+        return b""
+    red, green, blue = marks.color
+    dash = (
+        f"[{DASH_PATTERN[0]:.6f} {DASH_PATTERN[1]:.6f}] 0 d"
+        if marks.dashed
+        else "[] 0 d"
+    )
+    lines = [
+        "q",
+        f"{red:.6f} {green:.6f} {blue:.6f} RG",
+        f"{marks.thickness:.6f} w",
+        "0 J",
+        dash,
+    ]
+    for x1, y1, x2, y2 in (*layout.marks, *layout.cut_lines):
+        lines.append(f"{x1:.6f} {y1:.6f} m {x2:.6f} {y2:.6f} l")
+    lines.extend(("S", "Q"))
+    return ("\n".join(lines) + "\n").encode()

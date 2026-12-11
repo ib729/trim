@@ -11,9 +11,9 @@ from collections.abc import Sequence
 from functools import lru_cache
 
 from pypdf import PageObject, PdfReader, PdfWriter
-from pypdf.generic import ArrayObject, DecodedStreamObject, NameObject
+from pypdf.generic import ArrayObject, DecodedStreamObject, NameObject, RectangleObject
 
-from .cropmarks import marks_pdf
+from .cropmarks import marks_stream
 from .geometry import EPSILON, Layout, LayoutOptions, Rect, compute_layout
 
 #: Number of parent levels inspected when looking for an inherited page entry.
@@ -117,27 +117,18 @@ def page_sizes(data: bytes) -> list[tuple[float, float]]:
     return list(sizes_from(open_reader(data)))
 
 
-def _number(value: float) -> str:
-    """Format a float for a PDF content stream without scientific notation."""
-    text = f"{value:.8f}".rstrip("0").rstrip(".")
-    return text or "0"
-
-
-def _clip_to(page: PageObject, rect: Rect) -> None:
-    """Restrict the page content to `rect`, in the page's own space."""
-    before = DecodedStreamObject()
-    before.set_data(
-        (
-            "q\n"
-            f"{_number(rect.x)} {_number(rect.y)} "
-            f"{_number(rect.width)} {_number(rect.height)} re W n\n"
-        ).encode()
-    )
-    after = DecodedStreamObject()
-    after.set_data(b"\nQ\n")
-    contents = page.get("/Contents")
-    existing = list(contents) if isinstance(contents, ArrayObject) else [contents]
-    page[NameObject("/Contents")] = ArrayObject([before, *existing, after])
+def _placement_ctm(
+    rotation: int, scale: float, rect: Rect, content: Rect
+) -> tuple[float, float, float, float, float, float]:
+    """PDF transformation matrix placing unrotated `rect` (rotated CW by `rotation`) onto `content`."""
+    cx, cy = content.x, content.y
+    if rotation == 90:
+        return (0.0, -scale, scale, 0.0, cx - scale * rect.bottom, cy + scale * rect.right)
+    if rotation == 180:
+        return (-scale, 0.0, 0.0, -scale, cx + scale * rect.right, cy + scale * rect.top)
+    if rotation == 270:
+        return (0.0, scale, -scale, 0.0, cx + scale * rect.top, cy - scale * rect.left)
+    return (scale, 0.0, 0.0, scale, cx - scale * rect.left, cy - scale * rect.bottom)
 
 
 def compose_pdf(data: bytes, indexes: Sequence[int], options: LayoutOptions) -> bytes:
@@ -145,33 +136,44 @@ def compose_pdf(data: bytes, indexes: Sequence[int], options: LayoutOptions) -> 
     reader = open_reader(data)
     writer = PdfWriter()
     for index in indexes:
-        # pypdf only transforms pages that belong to a writer, so stage the page.
-        staging = PdfWriter()
-        source = staging.add_page(reader.pages[index])
-        source.transfer_rotation_to_content()
-        rect = visible_rect(source)
-        layout = compute_layout(rect.width, rect.height, options)
-        _clip_to(source, rect)
-
-        output = writer.add_blank_page(width=layout.paper.width, height=layout.paper.height)
-        scale = layout.scale
-        output.merge_transformed_page(
-            source,
-            (
-                scale,
-                0.0,
-                0.0,
-                scale,
-                layout.content.x - rect.x * scale,
-                layout.content.y - rect.y * scale,
-            ),
+        src = reader.pages[index]
+        rotation = page_rotation(src)
+        rect = visible_rect(src)
+        page_width, page_height = (
+            (rect.height, rect.width) if rotation in (90, 270) else (rect.width, rect.height)
         )
-        if options.marks.enabled:
-            overlay_writer = PdfWriter()
-            overlay = overlay_writer.add_page(
-                PdfReader(io.BytesIO(marks_pdf(layout, options))).pages[0]
-            )
-            output.merge_page(overlay)
+        layout = compute_layout(page_width, page_height, options)
+
+        output = writer.add_page(src)
+        if "/Resources" not in output:
+            resources = _inherited(src, "/Resources")
+            if resources is not None:
+                output[NameObject("/Resources")] = resources.clone(writer)
+        for key in ("/Rotate", "/CropBox", "/TrimBox", "/BleedBox", "/ArtBox", "/Annots"):
+            output.pop(key, None)
+        output[NameObject("/MediaBox")] = RectangleObject(
+            (0.0, 0.0, layout.paper.width, layout.paper.height)
+        )
+
+        a, b, c, d, e, f = _placement_ctm(rotation, layout.scale, rect, layout.content)
+        prefix = DecodedStreamObject()
+        prefix.set_data(
+            (
+                f"q\n{a:.6f} {b:.6f} {c:.6f} {d:.6f} {e:.6f} {f:.6f} cm\n"
+                f"{rect.x:.6f} {rect.y:.6f} {rect.width:.6f} {rect.height:.6f} re W n\n"
+            ).encode()
+        )
+        suffix = DecodedStreamObject()
+        suffix.set_data(b"\nQ\n" + marks_stream(layout, options))
+
+        contents = output.get("/Contents")
+        if contents is None:
+            existing: list[object] = []
+        else:
+            obj = contents.get_object()
+            existing = list(obj) if isinstance(obj, ArrayObject) else [contents]
+        output[NameObject("/Contents")] = ArrayObject([prefix, *existing, suffix])
+
     buffer = io.BytesIO()
     writer.write(buffer)
     return buffer.getvalue()

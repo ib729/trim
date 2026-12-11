@@ -136,3 +136,28 @@ def test_render_pdf_has_requested_page(tmp_path):
     assert [int(i["/Width"]) for i in embedded if i["/Subtype"] == "/Image"] == [1]
     placement = _image_matrix(page.get_contents().get_data())
     assert placement == pytest.approx([200, 0, 0, -100, 0, 100])
+
+
+def test_render_pdf_fast_paths_for_jpeg_and_tiff(tmp_path):
+    from gi.repository import GdkPixbuf, GLib
+
+    pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(
+        GLib.Bytes.new(b"\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\x00"),
+        GdkPixbuf.Colorspace.RGB,
+        False,
+        8,
+        2,
+        2,
+        6,
+    )
+    for ext, fmt in [("jpg", "jpeg"), ("tif", "tiff")]:
+        path = tmp_path / f"sample.{ext}"
+        pixbuf.savev(str(path), fmt, [], [])
+        data = images.render_pdf(path, 144, 72, (2, 2))
+        page = PdfReader(BytesIO(data)).pages[0]
+        assert float(page.mediabox.width) == pytest.approx(144)
+        assert float(page.mediabox.height) == pytest.approx(72)
+        embedded = [item.get_object() for item in page["/Resources"]["/XObject"].values()]
+        assert [int(i["/Width"]) for i in embedded if i["/Subtype"] == "/Image"] == [2]
+        if ext == "jpg":
+            assert [i.get("/Filter") for i in embedded if i["/Subtype"] == "/Image"] == ["/DCTDecode"]

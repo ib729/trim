@@ -12,7 +12,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
 from trim import settings as preferences
-from trim.geometry import CUSTOM_PAPER, ScaleMode, Unit, mm
+from trim.geometry import CUSTOM_PAPER, ScaleMode, Unit, inch, mm
 from trim.printing import sheet_page_setup
 from trim.window import parse_pages
 
@@ -51,10 +51,11 @@ def test_mark_settings_reach_the_geometry(settings) -> None:
     assert options.bleed == pytest.approx(mm(2.5), abs=1e-12)
 
 
-def test_default_paper_is_a4_and_switches_to_tabloid(settings) -> None:
-    assert settings.get_string("paper-preset") == "a4"
+def test_default_paper_is_letter_and_unit_is_inches(settings) -> None:
+    assert settings.get_string("paper-preset") == "letter"
+    assert settings.get_string("unit") == "in"
     sheet = preferences.paper(settings)
-    assert (sheet.width, sheet.height) == pytest.approx((mm(210), mm(297)))
+    assert (sheet.width, sheet.height) == pytest.approx((inch(8.5), inch(11)))
     settings.set_string("paper-preset", "tabloid")
     sheet = preferences.paper(settings)
     assert sheet.width == pytest.approx(792.0)

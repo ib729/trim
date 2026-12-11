@@ -239,6 +239,7 @@ def test_the_app_icon_is_a_placeholder() -> None:
 def test_reset_restores_document_defaults_and_spares_session_state(window) -> None:
     settings = window._settings
     settings.set_string("paper-preset", "tabloid")
+    settings.set_string("unit", "mm")
     settings.set_double("mark-length", 12.0)
     settings.set_string("mark-color", "#ff0000")
     settings.set_string("scale-mode", "custom")
@@ -248,7 +249,8 @@ def test_reset_restores_document_defaults_and_spares_session_state(window) -> No
 
     window._reset_to_defaults()
 
-    assert settings.get_string("paper-preset") == "a4"
+    assert settings.get_string("paper-preset") == "letter"
+    assert settings.get_string("unit") == "in"
     assert settings.get_double("mark-length") == 5.0
     assert settings.get_string("mark-color") == "#000000"
     assert settings.get_string("scale-mode") == "actual"
@@ -337,3 +339,7 @@ def test_full_length_lines_disable_the_rows_that_cannot_act(window) -> None:
     window._sync_rows()
     assert window._mark_length_row.get_sensitive() is True
     assert window._mark_offset_row.get_sensitive() is True
+
+
+def test_size_row_has_no_subtitle(window) -> None:
+    assert not window._scale_row.get_subtitle()

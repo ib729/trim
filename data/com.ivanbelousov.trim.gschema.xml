@@ -2,7 +2,7 @@
 <schemalist>
   <schema id="com.ivanbelousov.trim" path="/com/ivanbelousov/trim/">
     <key name="paper-preset" type="s">
-      <default>'a4'</default>
+      <default>'letter'</default>
       <summary>Paper preset</summary>
       <description>Stock paper size used for the sheet. The value custom takes the sheet size from custom-paper-width and custom-paper-height.</description>
     </key>
@@ -22,7 +22,7 @@
       <description>Whether the sheet is used in landscape orientation.</description>
     </key>
     <key name="unit" type="s">
-      <default>'mm'</default>
+      <default>'in'</default>
       <choices>
         <choice value="mm"/>
         <choice value="cm"/>
