@@ -60,13 +60,13 @@ class TrimApplication(Adw.Application):
         window.finish_startup()
 
     def do_open(self, files, n_files: int, hint: str) -> None:  # noqa: N802
+        # Activate first: without an active application nothing holds the main
+        # loop once do_open returns, and opening a file from the shell would
+        # flash a window and quit.
+        self.activate()
         paths = [file.get_path() for file in files if file.get_path()]
-        window = self._get_window()
-        window.present()
         if paths:
-            window.load_path(paths[0])
-        else:
-            window.finish_startup()
+            self._get_window().load_path(paths[0])
 
     def _get_window(self):
         from .window import TrimWindow
