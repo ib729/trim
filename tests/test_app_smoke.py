@@ -222,7 +222,7 @@ def test_header_packs_the_menu_after_the_sidebar_toggle(window) -> None:
     assert menu.get_x() > sidebar.get_x(), "the main menu must sit right of the sidebar toggle"
 
 
-def test_the_app_icon_is_a_placeholder() -> None:
+def test_the_app_icons_are_scalable_svgs() -> None:
     import xml.etree.ElementTree as ElementTree
     from pathlib import Path
 
