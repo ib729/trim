@@ -388,7 +388,11 @@ def test_shortcuts_action_is_registered_with_accel() -> None:
     app.activate()
     try:
         assert app.lookup_action("shortcuts") is not None
-        assert app.get_accels_for_action("app.shortcuts") == ["<Control>question"]
+        # ? needs Shift on most layouts, so both spellings are bound.
+        assert app.get_accels_for_action("app.shortcuts") == [
+            "<Control>question",
+            "<Shift><Control>question",
+        ]
         app.activate_action("shortcuts", None)
     finally:
         if app._window is not None:

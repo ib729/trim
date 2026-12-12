@@ -32,7 +32,9 @@ class TrimApplication(Adw.Application):
             ("next-page", ["<Control>Page_Down"]),
             ("previous-page", ["<Control>Page_Up"]),
             ("toggle-sidebar", ["F9"]),
-            ("shortcuts", ["<Control>question"]),
+            # ? needs Shift on most layouts and GTK matches the modifiers as
+            # pressed, so register the spelling with Shift as well.
+            ("shortcuts", ["<Control>question", "<Control><Shift>question"]),
             ("about", []),
         ):
             if action == "about":
