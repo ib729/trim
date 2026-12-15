@@ -11,13 +11,29 @@ from collections.abc import Sequence
 from functools import lru_cache
 
 from pypdf import PageObject, PdfReader, PdfWriter
-from pypdf.generic import ArrayObject, DecodedStreamObject, NameObject, RectangleObject
+from pypdf.generic import (
+    ArrayObject,
+    DecodedStreamObject,
+    DictionaryObject,
+    IndirectObject,
+    NameObject,
+    NullObject,
+    RectangleObject,
+)
 
 from .cropmarks import marks_stream
 from .geometry import EPSILON, Layout, LayoutOptions, Rect, compute_layout
 
 #: Number of parent levels inspected when looking for an inherited page entry.
 _MAX_PARENTS = 32
+_EXCLUDED_PAGE_KEYS = (
+    "/Rotate",
+    "/CropBox",
+    "/TrimBox",
+    "/BleedBox",
+    "/ArtBox",
+    "/Annots",
+)
 
 
 def _inherited(page: PageObject, key: str) -> object | None:
@@ -97,7 +113,10 @@ def open_reader(data: bytes) -> PdfReader:
     Opening a document, composing a preview page and refitting after a settings
     change all need the same traversal, so doing it once matters on long files.
     """
-    return PdfReader(io.BytesIO(data))
+    reader = PdfReader(io.BytesIO(data))
+    if reader.is_encrypted:
+        reader.decrypt("")
+    return reader
 
 
 def sizes_from(reader: PdfReader) -> tuple[tuple[float, float], ...]:
@@ -144,13 +163,16 @@ def compose_pdf(data: bytes, indexes: Sequence[int], options: LayoutOptions) -> 
         )
         layout = compute_layout(page_width, page_height, options)
 
-        output = writer.add_page(src)
-        if "/Resources" not in output:
+        output = writer.add_page(src, excluded_keys=_EXCLUDED_PAGE_KEYS)
+        if "/Resources" not in output or isinstance(
+            output["/Resources"].get_object(), NullObject
+        ):
             resources = _inherited(src, "/Resources")
-            if resources is not None:
-                output[NameObject("/Resources")] = resources.clone(writer)
-        for key in ("/Rotate", "/CropBox", "/TrimBox", "/BleedBox", "/ArtBox", "/Annots"):
-            output.pop(key, None)
+            output[NameObject("/Resources")] = (
+                resources.clone(writer)
+                if isinstance(resources, DictionaryObject)
+                else DictionaryObject()
+            )
         output[NameObject("/MediaBox")] = RectangleObject(
             (0.0, 0.0, layout.paper.width, layout.paper.height)
         )
@@ -171,8 +193,22 @@ def compose_pdf(data: bytes, indexes: Sequence[int], options: LayoutOptions) -> 
             existing: list[object] = []
         else:
             obj = contents.get_object()
-            existing = list(obj) if isinstance(obj, ArrayObject) else [contents]
-        output[NameObject("/Contents")] = ArrayObject([prefix, *existing, suffix])
+            if isinstance(obj, NullObject):
+                existing = []
+            elif isinstance(obj, ArrayObject):
+                existing = [
+                    item for item in obj if not isinstance(item.get_object(), NullObject)
+                ]
+            else:
+                existing = [contents]
+
+        # PDF requires every entry in a page's /Contents array to be an indirect stream.
+        output[NameObject("/Contents")] = ArrayObject(
+            [
+                item if isinstance(item, IndirectObject) else writer._add_object(item)
+                for item in (prefix, *existing, suffix)
+            ]
+        )
 
     buffer = io.BytesIO()
     writer.write(buffer)

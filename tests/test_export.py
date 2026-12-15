@@ -253,3 +253,61 @@ def test_compose_pdf_handles_all_page_rotations_and_mark_styles(
         ),
     )
     assert b"] 0 d" in read(dashed_pdf).pages[0].get_contents().get_data()
+
+
+def _assert_indirect_contents(data: bytes) -> None:
+    from pypdf.generic import ArrayObject, IndirectObject, StreamObject
+
+    reader = read(data)
+    for page in reader.pages:
+        assert "/Resources" in page
+        contents = page.raw_get("/Contents")
+        assert isinstance(contents, ArrayObject)
+        assert len(contents) >= 2
+        for entry in contents:
+            assert isinstance(entry, IndirectObject)
+            assert isinstance(entry.get_object(), StreamObject)
+    # Direct streams inside a /Contents array break strict viewers like PDFKit.
+    assert b"/Contents [ <<" not in data
+
+
+def test_export_uses_indirect_content_streams(a4_pdf: Path) -> None:
+    _assert_indirect_contents(compose_pdf(a4_pdf.read_bytes(), [0], options()))
+
+
+def test_export_handles_empty_indirect_array_duplicate_and_owner_encrypted_pdfs() -> None:
+    from pypdf import PdfWriter
+    from pypdf.generic import ArrayObject, DecodedStreamObject, NameObject
+
+    # Page without /Contents or /Resources.
+    blank_writer = PdfWriter()
+    blank = blank_writer.add_blank_page(595, 842)
+    del blank["/Resources"]
+    buf = io.BytesIO()
+    blank_writer.write(buf)
+    _assert_indirect_contents(compose_pdf(buf.getvalue(), [0], options()))
+
+    # Indirect /Contents array and duplicate page export.
+    array_writer = PdfWriter()
+    array_writer.add_blank_page(595, 842)
+    s1 = DecodedStreamObject()
+    s1.set_data(b"0 0 100 100 re f")
+    s2 = DecodedStreamObject()
+    s2.set_data(b"10 10 50 50 re S")
+    array_ref = array_writer._add_object(
+        ArrayObject([array_writer._add_object(s1), array_writer._add_object(s2)])
+    )
+    array_writer.pages[0][NameObject("/Contents")] = array_ref
+    buf = io.BytesIO()
+    array_writer.write(buf)
+    composed = compose_pdf(buf.getvalue(), [0, 0], options())
+    assert len(read(composed).pages) == 2
+    _assert_indirect_contents(composed)
+
+    # Owner-password-only encrypted PDF (empty user password).
+    enc_writer = PdfWriter()
+    enc_writer.add_blank_page(595, 842)
+    enc_writer.encrypt("", "owner")
+    buf = io.BytesIO()
+    enc_writer.write(buf)
+    _assert_indirect_contents(compose_pdf(buf.getvalue(), [0], options()))
